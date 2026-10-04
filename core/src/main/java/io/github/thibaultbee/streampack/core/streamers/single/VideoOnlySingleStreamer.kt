@@ -33,7 +33,7 @@ import io.github.thibaultbee.streampack.core.elements.sources.video.mediaproject
 import io.github.thibaultbee.streampack.core.elements.utils.RotationValue
 import io.github.thibaultbee.streampack.core.elements.utils.extensions.displayRotation
 import io.github.thibaultbee.streampack.core.interfaces.releaseOnFailure
-import io.github.thibaultbee.streampack.core.interfaces.setCameraId
+import io.github.thibaultbee.streampack.core.interfaces.setCameraSource
 import io.github.thibaultbee.streampack.core.pipelines.DispatcherProvider
 import io.github.thibaultbee.streampack.core.pipelines.IDispatcherProvider
 import io.github.thibaultbee.streampack.core.pipelines.inputs.IVideoInput
@@ -68,7 +68,7 @@ suspend fun cameraVideoOnlySingleStreamer(
         dispatcherProvider = dispatcherProvider
     )
     return streamer.releaseOnFailure {
-        streamer.setCameraId(cameraId)
+        streamer.setCameraSource(cameraId)
     }
 }
 
