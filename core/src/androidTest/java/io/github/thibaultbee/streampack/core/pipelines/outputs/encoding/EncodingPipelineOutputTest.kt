@@ -64,6 +64,7 @@ import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.suspendCoroutine
 import kotlin.random.Random
+import kotlin.time.Duration.Companion.milliseconds
 
 @OptIn(InternalStreamPackApi::class)
 class EncodingPipelineOutputTest {
@@ -332,7 +333,7 @@ class EncodingPipelineOutputTest {
         output.startStream(descriptor)
 
         var timestampInUs = 0L
-        withTimeout(5000) {
+        withTimeout(5000.milliseconds) {
             while (!endpoint.isWriting.isCompleted) {
                 runCatching {
                     output.queueAudioFrame(
@@ -340,7 +341,7 @@ class EncodingPipelineOutputTest {
                     )
                 }
                 timestampInUs += 23_220
-                delay(10)
+                delay(10.milliseconds)
             }
         }
         output.release()
