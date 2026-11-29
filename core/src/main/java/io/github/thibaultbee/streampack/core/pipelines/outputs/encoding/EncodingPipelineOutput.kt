@@ -28,6 +28,7 @@ import io.github.thibaultbee.streampack.core.elements.encoders.IEncoderInternal
 import io.github.thibaultbee.streampack.core.elements.encoders.VideoCodecConfig
 import io.github.thibaultbee.streampack.core.elements.encoders.mediacodec.AudioEncoderConfig
 import io.github.thibaultbee.streampack.core.elements.encoders.mediacodec.MediaCodecEncoder
+import io.github.thibaultbee.streampack.core.elements.encoders.mediacodec.MediaCodecEncoderDispatchers
 import io.github.thibaultbee.streampack.core.elements.encoders.mediacodec.VideoEncoderConfig
 import io.github.thibaultbee.streampack.core.elements.encoders.rotateFromNaturalOrientation
 import io.github.thibaultbee.streampack.core.elements.endpoints.IEndpoint
@@ -39,9 +40,7 @@ import io.github.thibaultbee.streampack.core.elements.utils.extensions.close
 import io.github.thibaultbee.streampack.core.elements.utils.extensions.flush
 import io.github.thibaultbee.streampack.core.elements.utils.extensions.sourceConfig
 import io.github.thibaultbee.streampack.core.logger.Logger
-import io.github.thibaultbee.streampack.core.pipelines.DispatcherProvider.Companion.THREAD_NAME_ENCODER_INPUT_PREFIX
-import io.github.thibaultbee.streampack.core.pipelines.DispatcherProvider.Companion.THREAD_NAME_ENCODER_PREFIX
-import io.github.thibaultbee.streampack.core.pipelines.DispatcherProvider.Companion.THREAD_NAME_ENCODING_OUTPUT_PREFIX
+import io.github.thibaultbee.streampack.core.pipelines.DispatcherProvider.Companion.THREAD_NAME_ENCODER_OUTPUT_PREFIX
 import io.github.thibaultbee.streampack.core.pipelines.IDispatcherProvider
 import io.github.thibaultbee.streampack.core.pipelines.outputs.IAudioCallbackPipelineOutputInternal
 import io.github.thibaultbee.streampack.core.pipelines.outputs.IAudioSyncPipelineOutputInternal
@@ -153,11 +152,9 @@ internal class EncodingPipelineOutput(
     private var audioInput: IEncoderInternal.ISyncByteBufferInput? = null
 
     private val audioOutputDispatcher =
-        dispatcherProvider.createAudioDispatcher(1, THREAD_NAME_ENCODING_OUTPUT_PREFIX)
-    private val audioEncoderDispatcher =
-        dispatcherProvider.createAudioDispatcher(1, THREAD_NAME_ENCODER_PREFIX)
-    private val audioEncoderInputDispatcher =
-        dispatcherProvider.createAudioDispatcher(1, THREAD_NAME_ENCODER_INPUT_PREFIX)
+        dispatcherProvider.createAudioDispatcher(1, THREAD_NAME_ENCODER_OUTPUT_PREFIX)
+    private val audioEncoderDispatchers =
+        MediaCodecEncoderDispatchers.createAudio(dispatcherProvider)
 
     private var audioEncoderInternal: IEncoderInternal? = null
         set(value) {
@@ -168,9 +165,9 @@ internal class EncodingPipelineOutput(
         get() = audioEncoderInternal
 
     private val videoOutputDispatcher =
-        dispatcherProvider.createVideoDispatcher(1, THREAD_NAME_ENCODING_OUTPUT_PREFIX)
-    private val videoEncoderDispatcher =
-        dispatcherProvider.createVideoDispatcher(1, THREAD_NAME_ENCODER_PREFIX)
+        dispatcherProvider.createVideoDispatcher(1, THREAD_NAME_ENCODER_OUTPUT_PREFIX)
+    private val videoEncoderDispatchers =
+        MediaCodecEncoderDispatchers.createVideo(dispatcherProvider)
 
     private var audioOutputJob: Job? = null
     private var videoOutputJob: Job? = null
@@ -410,22 +407,17 @@ internal class EncodingPipelineOutput(
     }
 
     private fun buildAudioEncoder(audioConfig: AudioCodecConfig): IEncoderInternal {
-        val audioEncoder = if (audioFrameRequestedListener != null) {
-            MediaCodecEncoder.createAsync(
-                AudioEncoderConfig(audioConfig, EncoderMode.ASYNC),
-                audioEncoderListener,
-                dispatcherProvider.default,
-                outputDispatcher = audioEncoderDispatcher,
-                inputDispatcher = audioEncoderInputDispatcher
-            )
+        val mode = if (audioFrameRequestedListener != null) {
+            EncoderMode.ASYNC
         } else {
-            MediaCodecEncoder.createSync(
-                AudioEncoderConfig(audioConfig, EncoderMode.SYNC),
-                audioEncoderListener,
-                dispatcherProvider.default,
-                audioEncoderDispatcher
-            )
+            EncoderMode.SYNC
         }
+        val audioEncoder = MediaCodecEncoder(
+            AudioEncoderConfig(audioConfig, mode),
+            audioEncoderListener,
+            dispatcherProvider.default,
+            audioEncoderDispatchers
+        )
 
         when (audioEncoder.input) {
             is MediaCodecEncoder.AsyncByteBufferInput -> {
@@ -563,14 +555,14 @@ internal class EncodingPipelineOutput(
     }
 
     private fun buildVideoEncoder(videoConfig: VideoCodecConfig): IEncoderInternal {
-        val videoEncoder = MediaCodecEncoder.createSurface(
+        val videoEncoder = MediaCodecEncoder(
             VideoEncoderConfig(
                 videoConfig,
                 EncoderMode.SURFACE
             ),
             videoEncoderListener,
             dispatcherProvider.default,
-            videoEncoderDispatcher
+            videoEncoderDispatchers
         )
 
         when (videoEncoder.input) {
@@ -916,10 +908,9 @@ internal class EncodingPipelineOutput(
         videoOutputJob?.cancelAndJoin()
 
         audioOutputDispatcher.close()
-        audioEncoderDispatcher.close()
-        audioEncoderInputDispatcher.close()
+        audioEncoderDispatchers.release()
         videoOutputDispatcher.close()
-        videoEncoderDispatcher.close()
+        videoEncoderDispatchers.release()
 
         coroutineScope.cancel()
     }
