@@ -51,15 +51,16 @@ import kotlin.math.min
  * The [MediaCodec] encoder implementation.
  *
  * @param encoderConfig the encoder configuration
+ * @param listener the encoder listener
+ * @param defaultDispatcher the dispatcher for state changes and errors
+ * @param dispatchers the encoder threads. They are not released by the encoder.
  */
 @OptIn(InternalStreamPackApi::class)
-internal class MediaCodecEncoder
-private constructor(
+internal class MediaCodecEncoder(
     private val encoderConfig: EncoderConfig<*>,
     private val listener: IEncoderInternal.IListener,
     private val defaultDispatcher: CoroutineDispatcher,
-    private val outputDispatcher: CoroutineDispatcher,
-    private val inputDispatcher: CoroutineDispatcher
+    private val dispatchers: MediaCodecEncoderDispatchers
 ) : IEncoderInternal {
     private val coroutineScope = CoroutineScope(SupervisorJob() + defaultDispatcher)
     private val inputMutex = Mutex()
@@ -339,7 +340,7 @@ private constructor(
     }
 
     private fun launchInputProcessingMutex(block: suspend () -> Unit) {
-        coroutineScope.launch(inputDispatcher) {
+        coroutineScope.launch(dispatchers.inputDispatcher) {
             inputMutex.withLock {
                 block()
             }
@@ -347,7 +348,7 @@ private constructor(
     }
 
     private fun launchOutputProcessingMutex(block: suspend () -> Unit) {
-        coroutineScope.launch(outputDispatcher) {
+        coroutineScope.launch(dispatchers.outputDispatcher) {
             outputMutex.withLock {
                 block()
             }
@@ -565,7 +566,7 @@ private constructor(
         }
 
         override fun queueInputFrame(frame: RawFrame) {
-            coroutineScope.launch(outputDispatcher) {
+            coroutineScope.launch(dispatchers.outputDispatcher) {
                 try {
                     if (!state.isRunning) {
                         Logger.w(tag, "Receives input frame after codec is not running: $state.")
@@ -722,63 +723,7 @@ private constructor(
     companion object {
         private const val AUDIO_ENCODER_TAG = "AudioEncoder"
         private const val VIDEO_ENCODER_TAG = "VideoEncoder"
-
-        fun createSurface(
-            encoderConfig: EncoderConfig<*>,
-            listener: IEncoderInternal.IListener,
-            defaultDispatcher: CoroutineDispatcher,
-            encoderDispatcher: CoroutineDispatcher
-        ): MediaCodecEncoder {
-            require(encoderConfig.mode == EncoderMode.SURFACE) {
-                "EncoderMode must be SURFACE"
-            }
-            return MediaCodecEncoder(
-                encoderConfig,
-                listener,
-                defaultDispatcher,
-                outputDispatcher = encoderDispatcher,
-                inputDispatcher = encoderDispatcher
-            )
-        }
-
-        fun createSync(
-            encoderConfig: EncoderConfig<*>,
-            listener: IEncoderInternal.IListener,
-            defaultDispatcher: CoroutineDispatcher,
-            encoderDispatcher: CoroutineDispatcher
-        ): MediaCodecEncoder {
-            require(encoderConfig.mode == EncoderMode.SYNC) {
-                "EncoderMode must be SYNC"
-            }
-            return MediaCodecEncoder(
-                encoderConfig,
-                listener,
-                defaultDispatcher,
-                outputDispatcher = encoderDispatcher,
-                inputDispatcher = encoderDispatcher
-            )
-        }
-
-        fun createAsync(
-            encoderConfig: EncoderConfig<*>,
-            listener: IEncoderInternal.IListener,
-            defaultDispatcher: CoroutineDispatcher,
-            outputDispatcher: CoroutineDispatcher,
-            inputDispatcher: CoroutineDispatcher
-        ): MediaCodecEncoder {
-            require(encoderConfig.mode == EncoderMode.ASYNC) {
-                "EncoderMode must be ASYNC"
-            }
-            return MediaCodecEncoder(
-                encoderConfig,
-                listener,
-                defaultDispatcher,
-                outputDispatcher = outputDispatcher,
-                inputDispatcher = inputDispatcher
-            )
-        }
     }
-
 
     private enum class State {
         /**

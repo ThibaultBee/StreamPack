@@ -32,7 +32,7 @@ import io.github.thibaultbee.streampack.core.elements.sources.audio.AudioSourceC
 import io.github.thibaultbee.streampack.core.elements.sources.video.VideoSourceConfig
 import io.github.thibaultbee.streampack.core.elements.utils.extensions.displayRotation
 import io.github.thibaultbee.streampack.core.pipelines.DispatcherProvider
-import io.github.thibaultbee.streampack.core.pipelines.DispatcherProvider.Companion.THREAD_NAME_ENCODING_OUTPUT_PREFIX
+import io.github.thibaultbee.streampack.core.pipelines.DispatcherProvider.Companion.THREAD_NAME_ENCODER_OUTPUT_PREFIX
 import io.github.thibaultbee.streampack.core.pipelines.IDispatcherProvider
 import io.github.thibaultbee.streampack.core.pipelines.outputs.IConfigurableAudioPipelineOutputInternal
 import io.github.thibaultbee.streampack.core.pipelines.outputs.IConfigurableVideoPipelineOutputInternal
@@ -346,7 +346,7 @@ class EncodingPipelineOutputTest {
         }
         output.release()
 
-        assertEquals(0, dispatcherProvider.rejections(THREAD_NAME_ENCODING_OUTPUT_PREFIX))
+        assertEquals(0, dispatcherProvider.rejections(THREAD_NAME_ENCODER_OUTPUT_PREFIX))
     }
 
     /** Never returns from [write] until cancelled. */

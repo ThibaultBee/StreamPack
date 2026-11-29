@@ -30,6 +30,14 @@ interface IAudioDispatcherProvider {
      * @return the created [CoroutineDispatcher]
      */
     fun createAudioDispatcher(numOfThread: Int, componentName: String): CoroutineDispatcher
+
+    /**
+     * Creates an [HandlerThreadExecutor] for audio processing with [audioThreadPriority].
+     *
+     * @param componentName name of the component using the handler
+     * @return the created [HandlerThreadExecutor]
+     */
+    fun createAudioHandlerExecutor(componentName: String): HandlerThreadExecutor
 }
 
 /**
@@ -106,6 +114,16 @@ data class DispatcherProvider(
         ).asCoroutineDispatcher()
 
     /**
+     * Creates an [HandlerThreadExecutor] for audio processing with [audioThreadPriority].
+     *
+     * @param componentName name of the component using the handler
+     * @return the created [HandlerThreadExecutor]
+     */
+    override fun createAudioHandlerExecutor(componentName: String) = HandlerThreadExecutor(
+        ThreadUtils.THREAD_NAME_AUDIO_PREFIX + componentName, audioThreadPriority
+    )
+
+    /**
      * Creates a [CoroutineDispatcher] for video processing with [videoThreadPriority].
      *
      * @param numOfThread number of threads in the pool
@@ -114,7 +132,6 @@ data class DispatcherProvider(
      */
     override fun createVideoDispatcher(numOfThread: Int, componentName: String) =
         createVideoExecutor(numOfThread, componentName).asCoroutineDispatcher()
-
 
     /**
      * Creates an [Executor] for video processing with [videoThreadPriority].
@@ -142,8 +159,11 @@ data class DispatcherProvider(
 
     companion object {
         internal const val THREAD_NAME_ENCODER_PREFIX = "encoder-"
-        internal const val THREAD_NAME_ENCODER_INPUT_PREFIX = "encoder-input-"
-        internal const val THREAD_NAME_ENCODING_OUTPUT_PREFIX = "encoder-output-"
+        internal const val THREAD_NAME_ENCODER_INPUT_PREFIX = "${THREAD_NAME_ENCODER_PREFIX}input-"
+        internal const val THREAD_NAME_ENCODER_OUTPUT_PREFIX =
+            "${THREAD_NAME_ENCODER_PREFIX}output-"
+        internal const val THREAD_NAME_ENCODER_CALLBACK_PREFIX =
+            "${THREAD_NAME_ENCODER_PREFIX}callback-"
         internal const val THREAD_NAME_CAMERA = "camera"
         internal const val THREAD_NAME_GL = "gl"
         internal const val THREAD_NAME_VIRTUAL_DISPLAY = "virtual-display"
