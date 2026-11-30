@@ -24,10 +24,11 @@ import io.github.thibaultbee.streampack.core.elements.sources.audio.IAudioSource
 import io.github.thibaultbee.streampack.core.pipelines.DispatcherProvider
 import io.github.thibaultbee.streampack.core.pipelines.IDispatcherProvider
 import io.github.thibaultbee.streampack.core.pipelines.utils.HandlerThreadExecutor
-import io.github.thibaultbee.streampack.core.streamers.dual.DualStreamer
-import io.github.thibaultbee.streampack.core.streamers.single.SingleStreamer
+import io.github.thibaultbee.streampack.core.streamers.dual.cameraDualStreamer
 import io.github.thibaultbee.streampack.core.streamers.single.cameraSingleStreamer
 import io.github.thibaultbee.streampack.core.utils.InternalStreamPackApi
+import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -44,10 +45,29 @@ class StreamerReleaseTest {
     val permissionRule: GrantPermissionRule = GrantPermissionRule.grant(Manifest.permission.CAMERA)
 
     @Test
-    fun testReleaseRightAfterCreation() = runTest {
-        repeat(50) {
-            SingleStreamer(context).release()
-            DualStreamer(context).release()
+    fun testFactoryReleasesTheStreamerWhenCancelled() = runTest {
+        repeat(20) {
+            val dispatcherProvider = HandlerRecordingDispatcherProvider()
+            launch {
+                coroutineContext.job.cancel()
+                cameraSingleStreamer(
+                    context,
+                    audioSourceFactory = null,
+                    dispatcherProvider = dispatcherProvider
+                )
+            }.join()
+            assertThreadsStopped(dispatcherProvider)
+
+            val dualDispatcherProvider = HandlerRecordingDispatcherProvider()
+            launch {
+                coroutineContext.job.cancel()
+                cameraDualStreamer(
+                    context,
+                    audioSourceFactory = null,
+                    dispatcherProvider = dualDispatcherProvider
+                )
+            }.join()
+            assertThreadsStopped(dualDispatcherProvider)
         }
     }
 
@@ -64,6 +84,10 @@ class StreamerReleaseTest {
         } catch (_: FailingAudioSourceFactory.Failure) {
         }
 
+        assertThreadsStopped(dispatcherProvider)
+    }
+
+    private fun assertThreadsStopped(dispatcherProvider: HandlerRecordingDispatcherProvider) {
         assertTrue(dispatcherProvider.handlerExecutors.isNotEmpty())
         dispatcherProvider.handlerExecutors.forEach {
             val thread = it.handler.looper.thread
