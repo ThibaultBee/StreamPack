@@ -65,6 +65,7 @@ internal class MediaCodecEncoder(
     private val coroutineScope = CoroutineScope(SupervisorJob() + defaultDispatcher)
     private val inputMutex = Mutex()
     private val outputMutex = Mutex()
+    private val mediaCodecCallbackThreading = MediaCodecCallbackThreading(dispatchers)
 
     private val mediaCodec: MediaCodec
     private val format: MediaFormat
@@ -123,10 +124,7 @@ internal class MediaCodecEncoder(
     private fun configureUnsafe() {
         try {
             if (input !is SyncByteBufferInput) {
-                /**
-                 * Set encoder callback without handler.
-                 */
-                mediaCodec.setCallback(encoderCallback)
+                mediaCodecCallbackThreading.setCallback(mediaCodec, encoderCallback)
             }
 
             mediaCodec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
@@ -348,7 +346,7 @@ internal class MediaCodecEncoder(
     }
 
     private fun launchOutputProcessingMutex(block: suspend () -> Unit) {
-        coroutineScope.launch(dispatchers.outputDispatcher) {
+        coroutineScope.launch(mediaCodecCallbackThreading.outputDispatcher) {
             outputMutex.withLock {
                 block()
             }
