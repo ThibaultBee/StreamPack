@@ -15,12 +15,22 @@
  */
 package io.github.thibaultbee.streampack.core.elements.utils.extensions
 
+import io.github.thibaultbee.streampack.core.logger.Logger
 import kotlinx.coroutines.CoroutineDispatcher
 import java.io.Closeable
 
+private const val TAG = "CoroutineDispatcherExtensions"
+
 /**
  * Closes the dispatcher if it owns its threads. Pending tasks still run.
+ *
+ * Shared dispatchers such as [kotlinx.coroutines.Dispatchers.Default] throw on close: that is
+ * logged and ignored.
  */
 internal fun CoroutineDispatcher.close() {
-    (this as? Closeable)?.close()
+    if (this !is Closeable) {
+        return
+    }
+    runCatching { close() }
+        .onFailure { Logger.w(TAG, "Can't close dispatcher $this: ${it.message}") }
 }
