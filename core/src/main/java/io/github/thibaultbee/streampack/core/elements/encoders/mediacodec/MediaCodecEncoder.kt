@@ -614,7 +614,9 @@ internal class MediaCodecEncoder(
                     coroutineScope.launch {
                         handleError(t)
                     }
-                } finally {
+                }
+            }.invokeOnCompletion {
+                runCatching {
                     // Release frame resources
                     frame.close()
                 }
