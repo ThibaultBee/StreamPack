@@ -51,6 +51,12 @@ open class CompositeEndpoint(
      */
     private val mutex = Mutex()
 
+    /**
+     * Whether the stream is started. Frames received before are dropped: the stream must start
+     * with what [startStream] writes.
+     */
+    private val _isStreamingFlow = MutableStateFlow(false)
+
     override val info by lazy { EndpointInfo(muxer.info) }
     override fun getInfo(type: MediaDescriptor.Type) = info
 
@@ -76,13 +82,20 @@ open class CompositeEndpoint(
     }
 
     override suspend fun close() {
+        _isStreamingFlow.value = false
         sink.close()
     }
 
     override suspend fun write(
         frame: Frame,
         streamPid: Int
-    ) = muxer.write(frame, streamPid)
+    ) {
+        if (!_isStreamingFlow.value) {
+            frame.close()
+            return
+        }
+        muxer.write(frame, streamPid)
+    }
 
     override suspend fun addStreams(streamConfigs: List<CodecConfig>): Map<CodecConfig, Int> {
         return mutex.withLock {
@@ -100,6 +113,7 @@ open class CompositeEndpoint(
         sink.configure(SinkConfiguration(muxer.streamConfigs))
         sink.startStream()
         muxer.startStream()
+        _isStreamingFlow.value = true
     }
 
     /**
@@ -108,6 +122,7 @@ open class CompositeEndpoint(
      * It also clears registered streams and resets the bitrate.
      */
     override suspend fun stopStream() = mutex.withLock {
+        _isStreamingFlow.value = false
         muxer.stopStream()
         sink.stopStream()
     }

@@ -297,6 +297,7 @@ class RtmpEndpoint internal constructor(
     }
 
     override suspend fun close() {
+        _isStreamingFlow.value = false
         mutex.withLock {
             try {
                 rtmpClient?.close()

@@ -64,6 +64,12 @@ sealed class FlvEndpoint(
     private val flvTagBuilder = FlvTagBuilder(flvTagChannel)
     private var flvMuxer: FLVMuxer? = null
 
+    /**
+     * Whether the stream is started. Frames received before are dropped: the stream must start
+     * with the FLV header and metadata that [startStream] writes.
+     */
+    private val _isStreamingFlow = MutableStateFlow(false)
+
     private var startUpTimestamp = INVALID_TIMESTAMP
     private val timestampMutex = Mutex()
 
@@ -123,6 +129,10 @@ sealed class FlvEndpoint(
     override suspend fun write(
         frame: Frame, streamPid: Int
     ) {
+        if (!_isStreamingFlow.value) {
+            frame.close()
+            return
+        }
         val startUpTimestamp = getStartUpTimestamp(frame.ptsInUs)
         val ts = (frame.ptsInUs - startUpTimestamp) / 1000
         flvTagBuilder.write(frame, ts.toInt(), streamPid)
@@ -141,9 +151,11 @@ sealed class FlvEndpoint(
             flvMuxer.encodeFLVHeader(flvTagBuilder.hasAudio, flvTagBuilder.hasVideo)
             flvMuxer.encode(0, OnMetadata(flvTagBuilder.metadata))
         }
+        _isStreamingFlow.value = true
     }
 
     override suspend fun stopStream() {
+        _isStreamingFlow.value = false
         try {
             mutex.withLock {
                 withContext(ioDispatcher) {
@@ -162,6 +174,7 @@ sealed class FlvEndpoint(
     }
 
     override suspend fun close() {
+        _isStreamingFlow.value = false
         mutex.withLock {
             try {
                 flvMuxer?.close()
