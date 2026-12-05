@@ -22,8 +22,8 @@ import io.github.thibaultbee.streampack.core.elements.data.Frame
 import io.github.thibaultbee.streampack.core.elements.encoders.AudioCodecConfig
 import io.github.thibaultbee.streampack.core.elements.encoders.CodecConfig
 import io.github.thibaultbee.streampack.core.elements.encoders.VideoCodecConfig
-import io.github.thibaultbee.streampack.core.elements.utils.ChannelWithCloseableData
 import io.github.thibaultbee.streampack.core.logger.Logger
+import kotlinx.coroutines.channels.SendChannel
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -34,7 +34,7 @@ import kotlinx.coroutines.sync.withLock
  *
  * Internal FLV frames handler for FLV based processing (RTMP and FLV files).
  */
-class FlvTagBuilder(val channel: ChannelWithCloseableData<FLVTag>) {
+class FlvTagBuilder(val channel: SendChannel<CloseableFlvTag>) {
     private val mutex = Mutex()
 
     private var audioStream: AudioFlvStream? = null
@@ -128,12 +128,16 @@ class FlvTagBuilder(val channel: ChannelWithCloseableData<FLVTag>) {
 
             else -> throw IllegalArgumentException("Invalid stream PID $streamPid for frame $frame")
         }
+        if (flvDatas.isEmpty()) {
+            frame.close()
+            return
+        }
         flvDatas.forEachIndexed { index, flvData ->
             if (index == flvDatas.lastIndex) {
                 // Pass the close callback on the last element
-                channel.send(FLVTag(ts, flvData), { frame.close() })
+                channel.send(CloseableFlvTag(FLVTag(ts, flvData)) { frame.close() })
             } else {
-                channel.send(FLVTag(ts, flvData))
+                channel.send(CloseableFlvTag(FLVTag(ts, flvData)))
             }
         }
     }

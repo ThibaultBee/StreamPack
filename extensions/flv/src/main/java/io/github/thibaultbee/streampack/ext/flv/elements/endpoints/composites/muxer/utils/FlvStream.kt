@@ -61,6 +61,10 @@ internal class VideoFlvStream(codecConfig: VideoCodecConfig) : FlvStream() {
     private val frameFactory = FlvVideoDataFactory.createFactory(codecConfig)
 
     override fun createImpl(frame: Frame): List<FLVData> {
+        if (!sentSequenceStart && !frame.isKeyFrame) {
+            // Undecodable without the sequence header, which only a keyframe carries.
+            return emptyList()
+        }
         var withSequenceStart = false
         if ((!sentSequenceStart) && (frame.isKeyFrame)) {
             // Send config

@@ -34,14 +34,15 @@ import io.github.thibaultbee.streampack.core.elements.endpoints.IEndpoint
 import io.github.thibaultbee.streampack.core.elements.endpoints.IEndpointInternal
 import io.github.thibaultbee.streampack.core.elements.endpoints.composites.CompositeEndpoint.EndpointInfo
 import io.github.thibaultbee.streampack.core.elements.metrics.WithEndpointMetrics
-import io.github.thibaultbee.streampack.core.elements.utils.ChannelWithCloseableData
+import io.github.thibaultbee.streampack.core.elements.utils.closingChannel
+import io.github.thibaultbee.streampack.core.elements.utils.clear
 import io.github.thibaultbee.streampack.core.elements.utils.useConsumeEach
 import io.github.thibaultbee.streampack.core.logger.Logger
 import io.github.thibaultbee.streampack.core.pipelines.IDispatcherProvider
 import io.github.thibaultbee.streampack.core.utils.InternalStreamPackApi
 import io.github.thibaultbee.streampack.ext.flv.elements.endpoints.composites.muxer.FlvMuxerInfo
 import io.github.thibaultbee.streampack.ext.flv.elements.endpoints.composites.muxer.utils.FlvTagBuilder
-import io.github.thibaultbee.streampack.ext.flv.elements.endpoints.composites.muxer.utils.close
+import io.github.thibaultbee.streampack.ext.flv.elements.endpoints.composites.muxer.utils.CloseableFlvTag
 import io.github.thibaultbee.streampack.ext.rtmp.configuration.mediadescriptor.RtmpMediaDescriptor
 import io.ktor.network.selector.SelectorManager
 import kotlinx.coroutines.CoroutineDispatcher
@@ -80,10 +81,11 @@ class RtmpEndpoint internal constructor(
     private var audioPayloadSendDroppedSize = 0L
     private var videoPayloadSendDroppedSize = 0L
 
-    private val flvTagChannel = ChannelWithCloseableData<FLVTag>(
+    private val flvTagChannel = closingChannel<CloseableFlvTag>(
         FLV_TAG_CHANNEL_SIZE,
         BufferOverflow.DROP_OLDEST,
-        onUndeliveredElement = { flvTag ->
+        onUndeliveredElement = { closeableFlvTag ->
+            val flvTag = closeableFlvTag.tag
             synchronized(metricsLock) {
                 val payloadSize = flvTag.data.getSize(AmfVersion.AMF0)
                 frameDropped++
@@ -103,6 +105,12 @@ class RtmpEndpoint internal constructor(
     private val selectorManager = SelectorManager(ioDispatcher)
     private val connectionBuilder = RtmpConnectionBuilder(selectorManager)
     private var rtmpClient: RtmpClient? = null
+
+    /**
+     * Whether the stream is published. Frames received before are dropped: they would be queued
+     * while `publish` is pending and could push the sequence header out of [flvTagChannel].
+     */
+    private val _isStreamingFlow = MutableStateFlow(false)
 
     private var startUpTimestamp = INVALID_TIMESTAMP
     private val timestampMutex = Mutex()
@@ -143,8 +151,8 @@ class RtmpEndpoint internal constructor(
 
     init {
         coroutineScope.launch {
-            flvTagChannel.useConsumeEach { flvTag ->
-                write(flvTag)
+            flvTagChannel.useConsumeEach { closeableFlvTag ->
+                write(closeableFlvTag.tag)
             }
         }
     }
@@ -179,6 +187,8 @@ class RtmpEndpoint internal constructor(
                 }
 
                 resetMetrics()
+                // Don't keep the error of a previous connection
+                _throwableFlow.value = null
                 val client = if (descriptor.connectInfo != null) {
                     connectionBuilder.connect(
                         descriptor.uri.toString(),
@@ -193,6 +203,7 @@ class RtmpEndpoint internal constructor(
                     socketContext.invokeOnCompletion { throwable ->
                         rtmpClient = null
 
+                        _isStreamingFlow.value = false
                         _isOpenFlow.tryEmit(false)
                         if (throwable != null) {
                             Logger.e(TAG, "RTMP connection closed with error: $throwable")
@@ -234,17 +245,12 @@ class RtmpEndpoint internal constructor(
             Logger.w(TAG, "Error while writing FLV data: $t")
             // Socket is closed automatically on error
         }
-        try {
-            flvTag.data.close()
-        } catch (t: Throwable) {
-            Logger.e(TAG, "Error while closing FLVTag data: $t")
-        }
     }
 
     override suspend fun write(
         frame: Frame, streamPid: Int
     ) {
-        if (!_isOpenFlow.value) {
+        if (!_isOpenFlow.value || !_isStreamingFlow.value) {
             frame.close()
             return
         }
@@ -270,9 +276,11 @@ class RtmpEndpoint internal constructor(
                 flvTagBuilder.metadata
             )
         }
+        _isStreamingFlow.value = true
     }
 
     override suspend fun stopStream() {
+        _isStreamingFlow.value = false
         try {
             mutex.withLock {
                 if (rtmpClient?.isClosed == false) {
@@ -291,6 +299,7 @@ class RtmpEndpoint internal constructor(
     }
 
     override suspend fun close() {
+        _isStreamingFlow.value = false
         mutex.withLock {
             try {
                 rtmpClient?.close()

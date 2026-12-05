@@ -28,18 +28,21 @@ import io.github.thibaultbee.streampack.core.elements.endpoints.composites.sinks
 import io.github.thibaultbee.streampack.core.elements.metrics.EmptyEndpointMetrics
 import io.github.thibaultbee.streampack.core.elements.metrics.EndpointMetrics
 import io.github.thibaultbee.streampack.core.elements.metrics.WithEndpointMetrics
-import io.github.thibaultbee.streampack.core.elements.utils.ConflatedJob
 import io.github.thibaultbee.streampack.core.logger.Logger
 import io.github.thibaultbee.streampack.core.pipelines.IDispatcherProvider
 import io.github.thibaultbee.streampack.core.utils.InternalStreamPackApi
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -48,13 +51,13 @@ import kotlinx.coroutines.sync.withLock
  *
  * @param context The application context
  */
-@OptIn(InternalStreamPackApi::class)
+@OptIn(InternalStreamPackApi::class, ExperimentalCoroutinesApi::class)
 open class DynamicEndpoint(
     private val context: Context,
     private val defaultDispatcher: CoroutineDispatcher,
     private val ioDispatcher: CoroutineDispatcher
 ) : IEndpointInternal, WithEndpointMetrics<Any> {
-    private val coroutineScope = CoroutineScope(defaultDispatcher)
+    private val coroutineScope = CoroutineScope(SupervisorJob() + defaultDispatcher)
     private val mutex = Mutex()
 
     // Current endpoint
@@ -71,13 +74,14 @@ open class DynamicEndpoint(
     private var srtEndpoint: IEndpointInternal? = null
     private var rtmpEndpoint: IEndpointInternal? = null
 
-    private val isOpenJob = ConflatedJob()
-    private val isOpenFlows = endpointFlow.map { it?.isOpenFlow }
+    /**
+     * Mirrors the [isOpenFlow] of the current endpoint, so that a connection lost by the endpoint
+     * is reported. [open] and [close] also set it directly so that it is up to date as soon as
+     * they return.
+     */
     private val _isOpenFlow = MutableStateFlow(false)
     override val isOpenFlow: StateFlow<Boolean> = _isOpenFlow.asStateFlow()
 
-    private val throwableJob = ConflatedJob()
-    private val throwableFlows = endpointFlow.map { it?.throwableFlow }
     private val _throwableFlow = MutableStateFlow<Throwable?>(null)
     override val throwableFlow: StateFlow<Throwable?> = _throwableFlow.asStateFlow()
 
@@ -93,30 +97,16 @@ open class DynamicEndpoint(
         get() = (endpoint as? WithEndpointMetrics<Any>)?.metrics ?: EmptyEndpointMetrics
 
     init {
-        coroutineScope.launch {
-            isOpenFlows.collect { isOpenFlow ->
-                if (isOpenFlow == null) {
-                    isOpenJob.cancel()
-                } else {
-                    isOpenJob += isOpenFlow.collect { isOpen ->
-                        _isOpenFlow.emit(isOpen)
-                    }
-                }
-            }
-        }
-        coroutineScope.launch {
-            throwableFlows.collect { throwableFlow ->
-                if (throwableFlow == null) {
-                    throwableJob.cancel()
-                } else {
-                    throwableJob += launch {
-                        throwableFlow.collect { throwable ->
-                            _throwableFlow.emit(throwable)
-                        }
-                    }
-                }
-            }
-        }
+        // flatMapLatest stops mirroring the previous endpoint when the current one changes or is
+        // cleared by close. Without endpoint, it is not opened.
+        endpointFlow
+            .flatMapLatest { endpoint -> endpoint?.isOpenFlow ?: emptyFlow() }
+            .onEach { isOpen -> _isOpenFlow.value = isOpen }
+            .launchIn(coroutineScope)
+        endpointFlow
+            .flatMapLatest { endpoint -> endpoint?.throwableFlow ?: emptyFlow() }
+            .onEach { throwable -> _throwableFlow.value = throwable }
+            .launchIn(coroutineScope)
     }
 
     private suspend fun safeEndpoint(block: suspend (IEndpointInternal) -> Unit) {
@@ -130,6 +120,8 @@ open class DynamicEndpoint(
                 Logger.w(TAG, "DynamicEndpoint is already opened")
                 return
             }
+            // Don't keep the error of a previous endpoint or connection
+            _throwableFlow.value = null
 
             val endpoint = prepareEndpoint(descriptor)
             endpoint.open(descriptor)

@@ -29,14 +29,15 @@ import io.github.thibaultbee.streampack.core.elements.endpoints.IEndpointInterna
 import io.github.thibaultbee.streampack.core.elements.endpoints.MediaSinkType
 import io.github.thibaultbee.streampack.core.elements.endpoints.composites.CompositeEndpoint.EndpointInfo
 import io.github.thibaultbee.streampack.core.elements.endpoints.composites.sinks.ContentSink
-import io.github.thibaultbee.streampack.core.elements.utils.ChannelWithCloseableData
+import io.github.thibaultbee.streampack.core.elements.utils.closingChannel
+import io.github.thibaultbee.streampack.core.elements.utils.clear
 import io.github.thibaultbee.streampack.core.elements.utils.useConsumeEach
 import io.github.thibaultbee.streampack.core.logger.Logger
 import io.github.thibaultbee.streampack.core.pipelines.IDispatcherProvider
 import io.github.thibaultbee.streampack.core.utils.InternalStreamPackApi
 import io.github.thibaultbee.streampack.ext.flv.elements.endpoints.composites.muxer.FlvMuxerInfo
 import io.github.thibaultbee.streampack.ext.flv.elements.endpoints.composites.muxer.utils.FlvTagBuilder
-import io.github.thibaultbee.streampack.ext.flv.elements.endpoints.composites.muxer.utils.close
+import io.github.thibaultbee.streampack.ext.flv.elements.endpoints.composites.muxer.utils.CloseableFlvTag
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.BufferOverflow
@@ -59,9 +60,15 @@ sealed class FlvEndpoint(
     private val coroutineScope = CoroutineScope(defaultDispatcher)
     private val mutex = Mutex()
 
-    private val flvTagChannel = ChannelWithCloseableData<FLVTag>(20, BufferOverflow.DROP_OLDEST)
+    private val flvTagChannel = closingChannel<CloseableFlvTag>(20, BufferOverflow.DROP_OLDEST)
     private val flvTagBuilder = FlvTagBuilder(flvTagChannel)
     private var flvMuxer: FLVMuxer? = null
+
+    /**
+     * Whether the stream is started. Frames received before are dropped: the stream must start
+     * with the FLV header and metadata that [startStream] writes.
+     */
+    private val _isStreamingFlow = MutableStateFlow(false)
 
     private var startUpTimestamp = INVALID_TIMESTAMP
     private val timestampMutex = Mutex()
@@ -77,9 +84,9 @@ sealed class FlvEndpoint(
 
     init {
         coroutineScope.launch {
-            flvTagChannel.useConsumeEach { flvTag ->
+            flvTagChannel.useConsumeEach { closeableFlvTag ->
                 try {
-                    write(flvTag)
+                    write(closeableFlvTag.tag)
                 } catch (t: Throwable) {
                     Logger.e(TAG, "Error while writing FLV data: $t")
                 }
@@ -117,17 +124,15 @@ sealed class FlvEndpoint(
         safeMuxer { flvMuxer ->
             flvMuxer.encode(flvTag)
         }
-        // Close FLVTag data if needed
-        try {
-            flvTag.data.close()
-        } catch (t: Throwable) {
-            Logger.e(TAG, "Error while closing FLVTag data: $t")
-        }
     }
 
     override suspend fun write(
         frame: Frame, streamPid: Int
     ) {
+        if (!_isStreamingFlow.value) {
+            frame.close()
+            return
+        }
         val startUpTimestamp = getStartUpTimestamp(frame.ptsInUs)
         val ts = (frame.ptsInUs - startUpTimestamp) / 1000
         flvTagBuilder.write(frame, ts.toInt(), streamPid)
@@ -146,9 +151,11 @@ sealed class FlvEndpoint(
             flvMuxer.encodeFLVHeader(flvTagBuilder.hasAudio, flvTagBuilder.hasVideo)
             flvMuxer.encode(0, OnMetadata(flvTagBuilder.metadata))
         }
+        _isStreamingFlow.value = true
     }
 
     override suspend fun stopStream() {
+        _isStreamingFlow.value = false
         try {
             mutex.withLock {
                 withContext(ioDispatcher) {
@@ -167,6 +174,7 @@ sealed class FlvEndpoint(
     }
 
     override suspend fun close() {
+        _isStreamingFlow.value = false
         mutex.withLock {
             try {
                 flvMuxer?.close()
