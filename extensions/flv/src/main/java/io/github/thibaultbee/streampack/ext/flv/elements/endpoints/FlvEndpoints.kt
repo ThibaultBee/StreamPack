@@ -29,14 +29,15 @@ import io.github.thibaultbee.streampack.core.elements.endpoints.IEndpointInterna
 import io.github.thibaultbee.streampack.core.elements.endpoints.MediaSinkType
 import io.github.thibaultbee.streampack.core.elements.endpoints.composites.CompositeEndpoint.EndpointInfo
 import io.github.thibaultbee.streampack.core.elements.endpoints.composites.sinks.ContentSink
-import io.github.thibaultbee.streampack.core.elements.utils.ChannelWithCloseableData
+import io.github.thibaultbee.streampack.core.elements.utils.closingChannel
+import io.github.thibaultbee.streampack.core.elements.utils.clear
 import io.github.thibaultbee.streampack.core.elements.utils.useConsumeEach
 import io.github.thibaultbee.streampack.core.logger.Logger
 import io.github.thibaultbee.streampack.core.pipelines.IDispatcherProvider
 import io.github.thibaultbee.streampack.core.utils.InternalStreamPackApi
 import io.github.thibaultbee.streampack.ext.flv.elements.endpoints.composites.muxer.FlvMuxerInfo
 import io.github.thibaultbee.streampack.ext.flv.elements.endpoints.composites.muxer.utils.FlvTagBuilder
-import io.github.thibaultbee.streampack.ext.flv.elements.endpoints.composites.muxer.utils.close
+import io.github.thibaultbee.streampack.ext.flv.elements.endpoints.composites.muxer.utils.CloseableFlvTag
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.BufferOverflow
@@ -59,7 +60,7 @@ sealed class FlvEndpoint(
     private val coroutineScope = CoroutineScope(defaultDispatcher)
     private val mutex = Mutex()
 
-    private val flvTagChannel = ChannelWithCloseableData<FLVTag>(20, BufferOverflow.DROP_OLDEST)
+    private val flvTagChannel = closingChannel<CloseableFlvTag>(20, BufferOverflow.DROP_OLDEST)
     private val flvTagBuilder = FlvTagBuilder(flvTagChannel)
     private var flvMuxer: FLVMuxer? = null
 
@@ -77,9 +78,9 @@ sealed class FlvEndpoint(
 
     init {
         coroutineScope.launch {
-            flvTagChannel.useConsumeEach { flvTag ->
+            flvTagChannel.useConsumeEach { closeableFlvTag ->
                 try {
-                    write(flvTag)
+                    write(closeableFlvTag.tag)
                 } catch (t: Throwable) {
                     Logger.e(TAG, "Error while writing FLV data: $t")
                 }
@@ -116,12 +117,6 @@ sealed class FlvEndpoint(
     private suspend fun write(flvTag: FLVTag) {
         safeMuxer { flvMuxer ->
             flvMuxer.encode(flvTag)
-        }
-        // Close FLVTag data if needed
-        try {
-            flvTag.data.close()
-        } catch (t: Throwable) {
-            Logger.e(TAG, "Error while closing FLVTag data: $t")
         }
     }
 

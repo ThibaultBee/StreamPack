@@ -34,14 +34,15 @@ import io.github.thibaultbee.streampack.core.elements.endpoints.IEndpoint
 import io.github.thibaultbee.streampack.core.elements.endpoints.IEndpointInternal
 import io.github.thibaultbee.streampack.core.elements.endpoints.composites.CompositeEndpoint.EndpointInfo
 import io.github.thibaultbee.streampack.core.elements.metrics.WithEndpointMetrics
-import io.github.thibaultbee.streampack.core.elements.utils.ChannelWithCloseableData
+import io.github.thibaultbee.streampack.core.elements.utils.closingChannel
+import io.github.thibaultbee.streampack.core.elements.utils.clear
 import io.github.thibaultbee.streampack.core.elements.utils.useConsumeEach
 import io.github.thibaultbee.streampack.core.logger.Logger
 import io.github.thibaultbee.streampack.core.pipelines.IDispatcherProvider
 import io.github.thibaultbee.streampack.core.utils.InternalStreamPackApi
 import io.github.thibaultbee.streampack.ext.flv.elements.endpoints.composites.muxer.FlvMuxerInfo
 import io.github.thibaultbee.streampack.ext.flv.elements.endpoints.composites.muxer.utils.FlvTagBuilder
-import io.github.thibaultbee.streampack.ext.flv.elements.endpoints.composites.muxer.utils.close
+import io.github.thibaultbee.streampack.ext.flv.elements.endpoints.composites.muxer.utils.CloseableFlvTag
 import io.github.thibaultbee.streampack.ext.rtmp.configuration.mediadescriptor.RtmpMediaDescriptor
 import io.ktor.network.selector.SelectorManager
 import kotlinx.coroutines.CoroutineDispatcher
@@ -80,10 +81,11 @@ class RtmpEndpoint internal constructor(
     private var audioPayloadSendDroppedSize = 0L
     private var videoPayloadSendDroppedSize = 0L
 
-    private val flvTagChannel = ChannelWithCloseableData<FLVTag>(
+    private val flvTagChannel = closingChannel<CloseableFlvTag>(
         FLV_TAG_CHANNEL_SIZE,
         BufferOverflow.DROP_OLDEST,
-        onUndeliveredElement = { flvTag ->
+        onUndeliveredElement = { closeableFlvTag ->
+            val flvTag = closeableFlvTag.tag
             synchronized(metricsLock) {
                 val payloadSize = flvTag.data.getSize(AmfVersion.AMF0)
                 frameDropped++
@@ -149,8 +151,8 @@ class RtmpEndpoint internal constructor(
 
     init {
         coroutineScope.launch {
-            flvTagChannel.useConsumeEach { flvTag ->
-                write(flvTag)
+            flvTagChannel.useConsumeEach { closeableFlvTag ->
+                write(closeableFlvTag.tag)
             }
         }
     }
@@ -240,11 +242,6 @@ class RtmpEndpoint internal constructor(
         } catch (t: Throwable) {
             Logger.w(TAG, "Error while writing FLV data: $t")
             // Socket is closed automatically on error
-        }
-        try {
-            flvTag.data.close()
-        } catch (t: Throwable) {
-            Logger.e(TAG, "Error while closing FLVTag data: $t")
         }
     }
 
