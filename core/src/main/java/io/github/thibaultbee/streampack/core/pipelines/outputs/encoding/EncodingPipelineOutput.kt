@@ -60,6 +60,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.consumeEach
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -694,27 +695,20 @@ internal class EncodingPipelineOutput(
 
             streamEventListener?.onStartStream()
 
-            val audioEncoderJob = audioEncoderInternal?.let {
-                coroutineScope.launch {
-                    it.startStream()
-                }
+            /**
+             * Encoders and endpoint start in parallel to start the stream faster. The endpoint
+             * drops the frames it receives before it is ready.
+             * In a structured scope, a failure of one start cancels the others and is rethrown.
+             */
+            coroutineScope {
+                audioEncoderInternal?.let { launch { it.startStream() } }
+                videoEncoderInternal?.let { launch { it.startStream() } }
+                launch { endpointInternal.startStream() }
             }
-
-            val videoEncoderJob = videoEncoderInternal?.let {
-                coroutineScope.launch {
-                    it.startStream()
-                }
-            }
-
-            audioEncoderJob?.join()
-            videoEncoderJob?.join()
-
-            endpointInternal.startStream()
 
             /**
-             * Encoders start before the endpoint to start the stream faster, so their first
-             * keyframe may have been produced before the endpoint was ready. Ask for a new one so
-             * the stream does not wait for the next GOP.
+             * The first keyframe may have been produced before the endpoint was ready. Ask for a
+             * new one so the stream does not wait for the next GOP.
              */
             try {
                 videoEncoderInternal?.requestKeyFrame()
