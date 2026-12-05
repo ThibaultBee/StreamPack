@@ -187,6 +187,8 @@ class RtmpEndpoint internal constructor(
                 }
 
                 resetMetrics()
+                // Don't keep the error of a previous connection
+                _throwableFlow.value = null
                 val client = if (descriptor.connectInfo != null) {
                     connectionBuilder.connect(
                         descriptor.uri.toString(),
