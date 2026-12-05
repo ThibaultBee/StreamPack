@@ -710,6 +710,17 @@ internal class EncodingPipelineOutput(
             videoEncoderJob?.join()
 
             endpointInternal.startStream()
+
+            /**
+             * Encoders start before the endpoint to start the stream faster, so their first
+             * keyframe may have been produced before the endpoint was ready. Ask for a new one so
+             * the stream does not wait for the next GOP.
+             */
+            try {
+                videoEncoderInternal?.requestKeyFrame()
+            } catch (t: Throwable) {
+                Logger.w(TAG, "Failed to request a key frame: ${t.message}")
+            }
         } catch (t: Throwable) {
             withContext(NonCancellable) {
                 stopStreamUnsafe()

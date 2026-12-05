@@ -104,6 +104,12 @@ class RtmpEndpoint internal constructor(
     private val connectionBuilder = RtmpConnectionBuilder(selectorManager)
     private var rtmpClient: RtmpClient? = null
 
+    /**
+     * Whether the stream is published. Frames received before are dropped: they would be queued
+     * while `publish` is pending and could push the sequence header out of [flvTagChannel].
+     */
+    private val _isStreamingFlow = MutableStateFlow(false)
+
     private var startUpTimestamp = INVALID_TIMESTAMP
     private val timestampMutex = Mutex()
 
@@ -193,6 +199,7 @@ class RtmpEndpoint internal constructor(
                     socketContext.invokeOnCompletion { throwable ->
                         rtmpClient = null
 
+                        _isStreamingFlow.value = false
                         _isOpenFlow.tryEmit(false)
                         if (throwable != null) {
                             Logger.e(TAG, "RTMP connection closed with error: $throwable")
@@ -244,7 +251,7 @@ class RtmpEndpoint internal constructor(
     override suspend fun write(
         frame: Frame, streamPid: Int
     ) {
-        if (!_isOpenFlow.value) {
+        if (!_isOpenFlow.value || !_isStreamingFlow.value) {
             frame.close()
             return
         }
@@ -270,9 +277,11 @@ class RtmpEndpoint internal constructor(
                 flvTagBuilder.metadata
             )
         }
+        _isStreamingFlow.value = true
     }
 
     override suspend fun stopStream() {
+        _isStreamingFlow.value = false
         try {
             mutex.withLock {
                 if (rtmpClient?.isClosed == false) {
