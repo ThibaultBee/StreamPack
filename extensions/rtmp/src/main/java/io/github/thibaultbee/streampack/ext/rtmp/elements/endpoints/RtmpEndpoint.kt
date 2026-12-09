@@ -34,9 +34,7 @@ import io.github.thibaultbee.streampack.core.elements.endpoints.IEndpoint
 import io.github.thibaultbee.streampack.core.elements.endpoints.IEndpointInternal
 import io.github.thibaultbee.streampack.core.elements.endpoints.composites.CompositeEndpoint.EndpointInfo
 import io.github.thibaultbee.streampack.core.elements.metrics.WithEndpointMetrics
-import io.github.thibaultbee.streampack.core.elements.utils.closingChannel
-import io.github.thibaultbee.streampack.core.elements.utils.clear
-import io.github.thibaultbee.streampack.core.elements.utils.useConsumeEach
+import io.github.thibaultbee.streampack.core.elements.utils.MergedClosingChannel
 import io.github.thibaultbee.streampack.core.logger.Logger
 import io.github.thibaultbee.streampack.core.pipelines.IDispatcherProvider
 import io.github.thibaultbee.streampack.core.utils.InternalStreamPackApi
@@ -65,7 +63,7 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
 /**
  * An endpoint that send frame to an RTMP server.
  */
-@OptIn(ExperimentalAtomicApi::class, InternalStreamPackApi::class)
+@OptIn(InternalStreamPackApi::class)
 class RtmpEndpoint internal constructor(
     defaultDispatcher: CoroutineDispatcher, val ioDispatcher: CoroutineDispatcher
 ) : IEndpointInternal, WithEndpointMetrics<RtmpRawMetrics> {
@@ -81,12 +79,20 @@ class RtmpEndpoint internal constructor(
     private var audioPayloadSendDroppedSize = 0L
     private var videoPayloadSendDroppedSize = 0L
 
-    private val flvTagChannel = closingChannel<CloseableFlvTag>(
-        FLV_TAG_CHANNEL_SIZE,
+    /**
+     * One bounded input per stream: a queued tag holds an encoder output buffer, so dropping the
+     * oldest tags gives buffers back to the encoder when the writer is slow. With separate inputs,
+     * a burst of one stream never drops the other.
+     * A dropped tag is handled like a failed write, see [onTagLost].
+     */
+    private val flvTagChannel = MergedClosingChannel<CloseableFlvTag>(
+        AUDIO_TAG_CHANNEL_SIZE,
+        VIDEO_TAG_CHANNEL_SIZE,
         BufferOverflow.DROP_OLDEST,
         onUndeliveredElement = { closeableFlvTag -> onTagLost(closeableFlvTag.tag) }
     )
-    private val flvTagBuilder = FlvTagBuilder(flvTagChannel)
+    private val flvTagBuilder =
+        FlvTagBuilder(flvTagChannel.firstInput, flvTagChannel.secondInput)
 
     private val selectorManager = SelectorManager(ioDispatcher)
     private val connectionBuilder = RtmpConnectionBuilder(selectorManager)
@@ -330,8 +336,12 @@ class RtmpEndpoint internal constructor(
 
         private const val INVALID_TIMESTAMP = -1L
 
-        private const val FLV_TAG_CHANNEL_SIZE =
-            8 // Arbitrary buffer size. It's Audio output size + Video output size in the encoding output
+        /**
+         * Sizes of the audio and video inputs. Each stays below the number of output buffers of its
+         * encoder, as queued tags hold them.
+         */
+        private const val AUDIO_TAG_CHANNEL_SIZE = 8
+        private const val VIDEO_TAG_CHANNEL_SIZE = 4
 
         init {
             System.setProperty("kotlinx.io.pool.size.bytes", "4194304") // 4MB
