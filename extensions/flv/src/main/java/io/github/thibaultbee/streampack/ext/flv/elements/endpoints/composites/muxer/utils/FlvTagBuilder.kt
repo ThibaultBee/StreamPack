@@ -15,8 +15,11 @@
  */
 package io.github.thibaultbee.streampack.ext.flv.elements.endpoints.composites.muxer.utils
 
+import io.github.komedia.komuxer.flv.tags.FLVData
 import io.github.komedia.komuxer.flv.tags.FLVTag
+import io.github.komedia.komuxer.flv.tags.audio.AudioData
 import io.github.komedia.komuxer.flv.tags.script.Metadata
+import io.github.komedia.komuxer.flv.tags.video.VideoData
 import io.github.komedia.komuxer.logger.KomuxerLogger
 import io.github.thibaultbee.streampack.core.elements.data.Frame
 import io.github.thibaultbee.streampack.core.elements.encoders.AudioCodecConfig
@@ -102,6 +105,22 @@ class FlvTagBuilder(val channel: SendChannel<CloseableFlvTag>) {
         mutex.withLock {
             audioStream = null
             videoStream = null
+        }
+    }
+
+    /**
+     * To call for every tag that is lost (dropped or not written). If [data] is a sequence header,
+     * its stream sends it again with its next frame (next key frame for video): without it, the
+     * next frames can't be decoded.
+     */
+    fun onTagLost(data: FLVData) {
+        if (!data.isSequenceHeader) {
+            return
+        }
+        when (data) {
+            is AudioData -> audioStream?.resendSequenceStart()
+            is VideoData -> videoStream?.resendSequenceStart()
+            else -> Unit
         }
     }
 

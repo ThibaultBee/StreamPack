@@ -27,6 +27,10 @@ import io.github.thibaultbee.streampack.core.elements.encoders.VideoCodecConfig
  * Internal FLV stream handler.
  */
 internal sealed class FlvStream {
+    /**
+     * Set by [resendSequenceStart] from the writer thread, read by [createImpl].
+     */
+    @Volatile
     protected var sentSequenceStart = false
 
     abstract val flvConfig: FLVConfig<*>
@@ -36,6 +40,14 @@ internal sealed class FlvStream {
     }
 
     abstract fun createImpl(frame: Frame): List<FLVData>
+
+    /**
+     * Makes the next frame (next key frame for video) carry the sequence start again.
+     * Every key frame and audio frame carries the codec specific data, so it can be rebuilt.
+     */
+    fun resendSequenceStart() {
+        sentSequenceStart = false
+    }
 }
 
 internal class AudioFlvStream(codecConfig: AudioCodecConfig) : FlvStream() {

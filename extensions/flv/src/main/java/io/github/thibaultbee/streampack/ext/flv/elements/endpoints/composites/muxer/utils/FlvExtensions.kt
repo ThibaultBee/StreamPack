@@ -18,8 +18,16 @@ package io.github.thibaultbee.streampack.ext.flv.elements.endpoints.composites.m
 import io.github.komedia.komuxer.flv.config.FLVAudioConfig
 import io.github.komedia.komuxer.flv.config.FLVVideoConfig
 import io.github.komedia.komuxer.flv.tags.FLVData
+import io.github.komedia.komuxer.flv.tags.audio.AACPacketType
 import io.github.komedia.komuxer.flv.tags.audio.AudioData
+import io.github.komedia.komuxer.flv.tags.audio.AudioPacketType
+import io.github.komedia.komuxer.flv.tags.audio.ExtendedAudioData
+import io.github.komedia.komuxer.flv.tags.audio.LegacyAudioData
+import io.github.komedia.komuxer.flv.tags.video.AVCPacketType
+import io.github.komedia.komuxer.flv.tags.video.ExtendedVideoData
+import io.github.komedia.komuxer.flv.tags.video.LegacyVideoData
 import io.github.komedia.komuxer.flv.tags.video.VideoData
+import io.github.komedia.komuxer.flv.tags.video.VideoPacketType
 import io.github.thibaultbee.streampack.core.elements.encoders.AudioCodecConfig
 import io.github.thibaultbee.streampack.core.elements.encoders.VideoCodecConfig
 
@@ -59,3 +67,17 @@ fun FLVData.close() {
         body.close()
     }
 }
+
+/**
+ * Whether this is a sequence header (codec configuration), required to decode the next frames.
+ */
+internal val FLVData.isSequenceHeader: Boolean
+    get() = when (this) {
+        is LegacyVideoData -> packetType == AVCPacketType.SEQUENCE_HEADER
+        is ExtendedVideoData -> (packetType == VideoPacketType.SEQUENCE_START) ||
+                (packetType == VideoPacketType.MPEG2_TS_SEQUENCE_START)
+
+        is LegacyAudioData -> aacPacketType == AACPacketType.SEQUENCE_HEADER
+        is ExtendedAudioData -> packetType == AudioPacketType.SEQUENCE_START
+        else -> false
+    }

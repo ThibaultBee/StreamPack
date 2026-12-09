@@ -60,7 +60,11 @@ sealed class FlvEndpoint(
     private val coroutineScope = CoroutineScope(defaultDispatcher)
     private val mutex = Mutex()
 
-    private val flvTagChannel = closingChannel<CloseableFlvTag>(20, BufferOverflow.DROP_OLDEST)
+    /**
+     * Suspends when full instead of dropping: a file must keep every frame, and a dropped sequence
+     * header would make it unreadable. A slow disk slows the encoder down instead.
+     */
+    private val flvTagChannel = closingChannel<CloseableFlvTag>(20, BufferOverflow.SUSPEND)
     private val flvTagBuilder = FlvTagBuilder(flvTagChannel)
     private var flvMuxer: FLVMuxer? = null
 
