@@ -36,8 +36,14 @@ import kotlinx.coroutines.sync.withLock
  * Supports one audio and one video stream.
  *
  * Internal FLV frames handler for FLV based processing (RTMP and FLV files).
+ *
+ * @param audioChannel The channel that receives the audio tags.
+ * @param videoChannel The channel that receives the video tags.
  */
-class FlvTagBuilder(val channel: SendChannel<CloseableFlvTag>) {
+class FlvTagBuilder(
+    private val audioChannel: SendChannel<CloseableFlvTag>,
+    private val videoChannel: SendChannel<CloseableFlvTag>
+) {
     private val mutex = Mutex()
 
     private var audioStream: AudioFlvStream? = null
@@ -138,15 +144,22 @@ class FlvTagBuilder(val channel: SendChannel<CloseableFlvTag>) {
             return
         }
 
-        val flvDatas = when (streamPid) {
-            AUDIO_STREAM_PID -> audioStream?.create(frame)
-                ?: throw IllegalStateException("Audio stream not added")
+        val stream: FlvStream
+        val channel: SendChannel<CloseableFlvTag>
+        when (streamPid) {
+            AUDIO_STREAM_PID -> {
+                stream = audioStream ?: throw IllegalStateException("Audio stream not added")
+                channel = audioChannel
+            }
 
-            VIDEO_STREAM_PID -> videoStream?.create(frame)
-                ?: throw IllegalStateException("Video stream not added")
+            VIDEO_STREAM_PID -> {
+                stream = videoStream ?: throw IllegalStateException("Video stream not added")
+                channel = videoChannel
+            }
 
             else -> throw IllegalArgumentException("Invalid stream PID $streamPid for frame $frame")
         }
+        val flvDatas = stream.create(frame)
         if (flvDatas.isEmpty()) {
             frame.close()
             return

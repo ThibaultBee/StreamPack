@@ -29,9 +29,7 @@ import io.github.thibaultbee.streampack.core.elements.endpoints.IEndpointInterna
 import io.github.thibaultbee.streampack.core.elements.endpoints.MediaSinkType
 import io.github.thibaultbee.streampack.core.elements.endpoints.composites.CompositeEndpoint.EndpointInfo
 import io.github.thibaultbee.streampack.core.elements.endpoints.composites.sinks.ContentSink
-import io.github.thibaultbee.streampack.core.elements.utils.closingChannel
-import io.github.thibaultbee.streampack.core.elements.utils.clear
-import io.github.thibaultbee.streampack.core.elements.utils.useConsumeEach
+import io.github.thibaultbee.streampack.core.elements.utils.MergedClosingChannel
 import io.github.thibaultbee.streampack.core.logger.Logger
 import io.github.thibaultbee.streampack.core.pipelines.IDispatcherProvider
 import io.github.thibaultbee.streampack.core.utils.InternalStreamPackApi
@@ -61,11 +59,17 @@ sealed class FlvEndpoint(
     private val mutex = Mutex()
 
     /**
+     * One input per stream, so that one stream never fills the queue of the other.
      * Suspends when full instead of dropping: a file must keep every frame, and a dropped sequence
      * header would make it unreadable. A slow disk slows the encoder down instead.
      */
-    private val flvTagChannel = closingChannel<CloseableFlvTag>(20, BufferOverflow.SUSPEND)
-    private val flvTagBuilder = FlvTagBuilder(flvTagChannel)
+    private val flvTagChannel = MergedClosingChannel<CloseableFlvTag>(
+        AUDIO_TAG_CHANNEL_SIZE,
+        VIDEO_TAG_CHANNEL_SIZE,
+        BufferOverflow.SUSPEND
+    )
+    private val flvTagBuilder =
+        FlvTagBuilder(flvTagChannel.firstInput, flvTagChannel.secondInput)
     private var flvMuxer: FLVMuxer? = null
 
     /**
@@ -197,6 +201,12 @@ sealed class FlvEndpoint(
         private const val TAG = "FlvEndpoint"
 
         private const val INVALID_TIMESTAMP = -1L
+
+        /**
+         * Sizes of the audio and video inputs. 20 is what both streams used to share.
+         */
+        private const val AUDIO_TAG_CHANNEL_SIZE = 8
+        private const val VIDEO_TAG_CHANNEL_SIZE = 4
     }
 }
 
