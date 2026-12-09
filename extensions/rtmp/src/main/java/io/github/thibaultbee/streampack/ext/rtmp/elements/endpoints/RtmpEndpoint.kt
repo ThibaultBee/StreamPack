@@ -84,21 +84,7 @@ class RtmpEndpoint internal constructor(
     private val flvTagChannel = closingChannel<CloseableFlvTag>(
         FLV_TAG_CHANNEL_SIZE,
         BufferOverflow.DROP_OLDEST,
-        onUndeliveredElement = { closeableFlvTag ->
-            val flvTag = closeableFlvTag.tag
-            synchronized(metricsLock) {
-                val payloadSize = flvTag.data.getSize(AmfVersion.AMF0)
-                frameDropped++
-                payloadSendDroppedSize += payloadSize
-                if (flvTag.data is AudioData) {
-                    audioFrameDropped++
-                    audioPayloadSendDroppedSize += payloadSize
-                } else if (flvTag.data is VideoData) {
-                    videoFrameDropped++
-                    videoPayloadSendDroppedSize += payloadSize
-                }
-            }
-        }
+        onUndeliveredElement = { closeableFlvTag -> onTagLost(closeableFlvTag.tag) }
     )
     private val flvTagBuilder = FlvTagBuilder(flvTagChannel)
 
@@ -234,6 +220,30 @@ class RtmpEndpoint internal constructor(
         startUpTimestamp
     }
 
+    private fun countDropped(flvTag: FLVTag) {
+        synchronized(metricsLock) {
+            val payloadSize = flvTag.data.getSize(AmfVersion.AMF0)
+            frameDropped++
+            payloadSendDroppedSize += payloadSize
+            if (flvTag.data is AudioData) {
+                audioFrameDropped++
+                audioPayloadSendDroppedSize += payloadSize
+            } else if (flvTag.data is VideoData) {
+                videoFrameDropped++
+                videoPayloadSendDroppedSize += payloadSize
+            }
+        }
+    }
+
+    /**
+     * To call for a tag that was dropped from the queue or could not be written.
+     * A lost sequence header is sent again.
+     */
+    private fun onTagLost(flvTag: FLVTag) {
+        countDropped(flvTag)
+        flvTagBuilder.onTagLost(flvTag.data)
+    }
+
     private suspend fun write(flvTag: FLVTag) {
         try {
             safeClient { rtmpClient ->
@@ -241,6 +251,7 @@ class RtmpEndpoint internal constructor(
             }
         } catch (_: TimeoutCancellationException) {
             Logger.w(TAG, "Frame dropped due to timeout")
+            onTagLost(flvTag)
         } catch (t: Throwable) {
             Logger.w(TAG, "Error while writing FLV data: $t")
             // Socket is closed automatically on error
@@ -255,8 +266,8 @@ class RtmpEndpoint internal constructor(
             return
         }
         val startUpTimestamp = getStartUpTimestamp(frame.ptsInUs)
-        val ts = (frame.ptsInUs - startUpTimestamp) / 1000
-        flvTagBuilder.write(frame, ts.toInt(), streamPid)
+        val ts = ((frame.ptsInUs - startUpTimestamp) / 1000).toInt()
+        flvTagBuilder.write(frame, ts, streamPid)
     }
 
     override suspend fun addStreams(streamConfigs: List<CodecConfig>): Map<CodecConfig, Int> {
