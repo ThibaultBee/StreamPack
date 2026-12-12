@@ -175,7 +175,13 @@ open class StreamerPipeline(
 
         _videoInput?.let { input ->
             coroutineScope.launch {
-                input.isStreamingFlow.collect { isStreaming ->
+                /**
+                 * Skip the value replayed on subscription: only react to a change of state.
+                 * This collector may subscribe after outputs have started streaming but before
+                 * the inputs have started; reacting to the initial `false` would stop all
+                 * outputs.
+                 */
+                input.isStreamingFlow.drop(1).collect { isStreaming ->
                     if (isReleaseRequested.get()) {
                         Logger.w(TAG, "Pipeline is released, dropping video streaming state")
                         return@collect
@@ -204,7 +210,13 @@ open class StreamerPipeline(
 
         _audioInput?.let { input ->
             coroutineScope.launch {
-                input.isStreamingFlow.collect { isStreaming ->
+                /**
+                 * Skip the value replayed on subscription: only react to a change of state.
+                 * This collector may subscribe after outputs have started streaming but before
+                 * the inputs have started; reacting to the initial `false` would stop all
+                 * outputs.
+                 */
+                input.isStreamingFlow.drop(1).collect { isStreaming ->
                     if (isReleaseRequested.get()) {
                         Logger.w(TAG, "Pipeline is released, dropping audio streaming state")
                         return@collect
