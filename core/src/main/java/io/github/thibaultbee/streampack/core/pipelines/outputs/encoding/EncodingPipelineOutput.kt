@@ -926,6 +926,7 @@ internal class EncodingPipelineOutput(
     override suspend fun release() = withContext(coroutineDispatcher) {
         if (isReleaseRequested.getAndSet(true)) {
             Logger.w(TAG, "Already released")
+            return@withContext
         }
         mutex.withLock {
             releaseUnsafe()
