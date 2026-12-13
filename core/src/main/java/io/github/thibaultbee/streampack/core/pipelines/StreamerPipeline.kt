@@ -708,7 +708,7 @@ open class StreamerPipeline(
      *
      * It will stop the stream.
      */
-    private fun detachOutput(output: IPipelineOutput) {
+    private suspend fun detachOutput(output: IPipelineOutput) {
         Logger.i(TAG, "Detaching output $output")
 
         // Clean streamer output

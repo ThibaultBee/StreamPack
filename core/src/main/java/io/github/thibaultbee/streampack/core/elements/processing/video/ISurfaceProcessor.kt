@@ -18,7 +18,7 @@ package io.github.thibaultbee.streampack.core.elements.processing.video
 import android.content.Context
 import android.util.Size
 import android.view.Surface
-import io.github.thibaultbee.streampack.core.elements.interfaces.Releasable
+import io.github.thibaultbee.streampack.core.elements.interfaces.SuspendReleasable
 import io.github.thibaultbee.streampack.core.elements.processing.video.outputs.ISurfaceOutput
 import io.github.thibaultbee.streampack.core.elements.utils.av.video.DynamicRangeProfile
 import io.github.thibaultbee.streampack.core.elements.utils.time.Timebase
@@ -37,6 +37,13 @@ interface ISurfaceProcessor {
      */
     @SubclassOptInRequired(InternalStreamPackApi::class)
     interface Factory {
+        /**
+         * Creates a [ISurfaceProcessorInternal].
+         *
+         * Implementations must not block the calling thread (e.g. waiting for a GL context to be
+         * ready). Defer such work to the processor thread: errors can be reported by the next
+         * suspend call.
+         */
         fun create(
             context: Context,
             dynamicRangeProfile: DynamicRangeProfile,
@@ -51,22 +58,24 @@ interface ISurfaceProcessor {
  * This interface allows for the creation, removal, and management of input and output surfaces
  * used in video processing.
  *
+ * All functions suspend until the operation has been applied on the processor thread, and
+ * rethrow any error that happened there.
+ *
  * You can create your own implementation of this interface to handle custom effects or processing.
  */
 @SubclassOptInRequired(InternalStreamPackApi::class)
-interface ISurfaceProcessorInternal : ISurfaceProcessor, Releasable {
-    fun createInputSurface(surfaceSize: Size, timebase: Timebase): Surface
+interface ISurfaceProcessorInternal : ISurfaceProcessor, SuspendReleasable {
+    suspend fun createInputSurface(surfaceSize: Size, timebase: Timebase): Surface
 
-    fun removeInputSurface(surface: Surface)
+    suspend fun removeInputSurface(surface: Surface)
 
-    fun setTimebase(surface: Surface, timebase: Timebase)
+    suspend fun setTimebase(surface: Surface, timebase: Timebase)
 
-    fun addOutputSurface(surfaceOutput: ISurfaceOutput)
+    suspend fun addOutputSurface(surfaceOutput: ISurfaceOutput)
 
-    fun removeOutputSurface(surfaceOutput: ISurfaceOutput)
+    suspend fun removeOutputSurface(surfaceOutput: ISurfaceOutput)
 
-    fun removeOutputSurface(surface: Surface)
+    suspend fun removeOutputSurface(surface: Surface)
 
-    fun removeAllOutputSurfaces()
-
+    suspend fun removeAllOutputSurfaces()
 }
