@@ -15,6 +15,7 @@
  */
 package io.github.thibaultbee.streampack.core.streamers.single
 
+
 import android.Manifest
 import android.content.Context
 import android.media.projection.MediaProjection
@@ -30,15 +31,15 @@ import io.github.thibaultbee.streampack.core.elements.endpoints.IEndpoint
 import io.github.thibaultbee.streampack.core.elements.processing.video.DefaultSurfaceProcessorFactory
 import io.github.thibaultbee.streampack.core.elements.processing.video.ISurfaceProcessor
 import io.github.thibaultbee.streampack.core.elements.sources.audio.IAudioSource
-import io.github.thibaultbee.streampack.core.elements.sources.audio.audiorecord.MediaProjectionAudioSourceFactory
-import io.github.thibaultbee.streampack.core.elements.sources.audio.audiorecord.MicrophoneSourceFactory
+import io.github.thibaultbee.streampack.core.elements.sources.camera.extensions.defaultCameraId
+import io.github.thibaultbee.streampack.core.elements.sources.mediaprojection.MediaProjectionVideoSourceFactory
+import io.github.thibaultbee.streampack.core.elements.sources.microphone.MicrophoneSourceFactory
 import io.github.thibaultbee.streampack.core.elements.sources.video.IVideoSource
-import io.github.thibaultbee.streampack.core.elements.sources.video.camera.extensions.defaultCameraId
-import io.github.thibaultbee.streampack.core.elements.sources.video.mediaprojection.MediaProjectionVideoSourceFactory
 import io.github.thibaultbee.streampack.core.elements.utils.RotationValue
 import io.github.thibaultbee.streampack.core.elements.utils.extensions.displayRotation
 import io.github.thibaultbee.streampack.core.interfaces.releaseOnFailure
-import io.github.thibaultbee.streampack.core.interfaces.setCameraId
+import io.github.thibaultbee.streampack.core.interfaces.setCameraSource
+import io.github.thibaultbee.streampack.core.interfaces.setMediaProjectionAudioVideoSource
 import io.github.thibaultbee.streampack.core.pipelines.AudioInputMode
 import io.github.thibaultbee.streampack.core.pipelines.DispatcherProvider
 import io.github.thibaultbee.streampack.core.pipelines.IDispatcherProvider
@@ -60,7 +61,6 @@ import io.github.thibaultbee.streampack.core.streamers.infos.IConfigurationInfo
  * @param dispatcherProvider the [IDispatcherProvider] implementation. By default, it is a [DispatcherProvider].
  */
 @RequiresPermission(Manifest.permission.CAMERA)
-
 suspend fun cameraSingleStreamer(
     context: Context,
     cameraId: String = context.defaultCameraId,
@@ -80,7 +80,7 @@ suspend fun cameraSingleStreamer(
         dispatcherProvider = dispatcherProvider
     )
     return streamer.releaseOnFailure {
-        streamer.setCameraId(cameraId)
+        streamer.setCameraSource(cameraId)
         if (audioSourceFactory != null) {
             streamer.setAudioSource(audioSourceFactory)
         }
@@ -100,6 +100,7 @@ suspend fun cameraSingleStreamer(
  */
 
 @RequiresApi(Build.VERSION_CODES.Q)
+@RequiresPermission(Manifest.permission.RECORD_AUDIO)
 suspend fun audioVideoMediaProjectionSingleStreamer(
     context: Context,
     mediaProjection: MediaProjection,
@@ -118,8 +119,7 @@ suspend fun audioVideoMediaProjectionSingleStreamer(
         dispatcherProvider = dispatcherProvider
     )
     return streamer.releaseOnFailure {
-        streamer.setVideoSource(MediaProjectionVideoSourceFactory(mediaProjection))
-        streamer.setAudioSource(MediaProjectionAudioSourceFactory(mediaProjection))
+        streamer.setMediaProjectionAudioVideoSource(mediaProjection)
     }
 }
 
@@ -270,7 +270,8 @@ class SingleStreamer(
 
     override suspend fun startStream() = streamer.startStream()
 
-    override suspend fun startStream(descriptor: MediaDescriptor) = streamer.startStream(descriptor)
+    override suspend fun startStream(descriptor: MediaDescriptor) =
+        streamer.startStream(descriptor)
 
     override suspend fun stopStream() = streamer.stopStream()
 

@@ -2,8 +2,8 @@ package io.github.thibaultbee.streampack.core.elements.sources
 
 import android.content.Context
 import android.view.Surface
-import io.github.thibaultbee.streampack.core.elements.processing.video.source.DefaultSourceInfoProvider
-import io.github.thibaultbee.streampack.core.elements.processing.video.source.ISourceInfoProvider
+import io.github.thibaultbee.streampack.core.elements.sources.video.DefaultSourceInfoProvider
+import io.github.thibaultbee.streampack.core.elements.sources.video.ISourceInfoProvider
 import io.github.thibaultbee.streampack.core.elements.sources.video.ISurfaceSourceInternal
 import io.github.thibaultbee.streampack.core.elements.sources.video.IVideoFrameSourceInternal
 import io.github.thibaultbee.streampack.core.elements.sources.video.IVideoSource

@@ -117,11 +117,11 @@ val streamer = cameraSingleStreamer(context = requireContext())
 /**
  * To have multiple independent outputs (like for live and record), use a `cameraDualStreamer` or even the `StreamerPipeline`.
  *
- * You can also create the `SingleStreamer`or the `DualStreamer` and add later the audio and video source with `setAudioSource` 
- * and `setVideoSource`.
+ * You can also create the `SingleStreamer`or the `DualStreamer` and add later the audio and video source with
+ * `setMicrophoneSource` and `setCameraSource`.
  * val streamer = SingleStreamer(context = requireContext())
- * streamer.setVideoSource(CameraSourceFactory()) // Same as streamer.setCameraId(context.defaultCameraId)
- * streamer.setAudioSource(MicrophoneSourceFactory())
+ * streamer.setCameraSource(context.defaultCameraId)
+ * streamer.setMicrophoneSource()
  */
 ```
 

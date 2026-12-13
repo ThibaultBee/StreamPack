@@ -24,14 +24,14 @@ import io.github.thibaultbee.streampack.core.elements.processing.video.ISurfaceP
 import io.github.thibaultbee.streampack.core.elements.processing.video.ISurfaceProcessorInternal
 import io.github.thibaultbee.streampack.core.elements.processing.video.outputs.ISurfaceOutput
 import io.github.thibaultbee.streampack.core.elements.processing.video.outputs.SurfaceOutput
-import io.github.thibaultbee.streampack.core.elements.processing.video.source.ISourceInfoProvider
+import io.github.thibaultbee.streampack.core.elements.sources.camera.CameraSource
+import io.github.thibaultbee.streampack.core.elements.sources.camera.CameraSourceFactory
 import io.github.thibaultbee.streampack.core.elements.sources.video.IPreviewableSource
+import io.github.thibaultbee.streampack.core.elements.sources.video.ISourceInfoProvider
 import io.github.thibaultbee.streampack.core.elements.sources.video.ISurfaceSourceInternal
 import io.github.thibaultbee.streampack.core.elements.sources.video.IVideoSource
 import io.github.thibaultbee.streampack.core.elements.sources.video.IVideoSourceInternal
 import io.github.thibaultbee.streampack.core.elements.sources.video.VideoSourceConfig
-import io.github.thibaultbee.streampack.core.elements.sources.video.camera.CameraSource
-import io.github.thibaultbee.streampack.core.elements.sources.video.camera.CameraSourceFactory
 import io.github.thibaultbee.streampack.core.elements.utils.ConflatedJob
 import io.github.thibaultbee.streampack.core.elements.utils.av.video.DynamicRangeProfile
 import io.github.thibaultbee.streampack.core.logger.Logger
@@ -403,10 +403,23 @@ internal class VideoInput(
                 dispatcherProvider
             )
         // Re-adds source surface
-        addSourceSurface(videoSourceConfig, newSurfaceProcessor)
+        try {
+            addSourceSurface(videoSourceConfig, newSurfaceProcessor)
+        } catch (t: Throwable) {
+            // E.g. renderer failed to initialize: do not leak the processor thread.
+            try {
+                newSurfaceProcessor.release()
+            } catch (releaseError: Throwable) {
+                t.addSuppressed(releaseError)
+            }
+            throw t
+        }
 
-        // Re-adds output surfaces
-        addOutputSurfacesUnsafe(videoSourceConfig = videoSourceConfig)
+        // Re-adds output surfaces to the new processor (`processor` is still the previous one)
+        addOutputSurfacesUnsafe(
+            videoSourceConfig = videoSourceConfig,
+            surfaceProcessor = newSurfaceProcessor
+        )
 
         return newSurfaceProcessor
     }
@@ -507,9 +520,12 @@ internal class VideoInput(
         }
     }
 
-    internal fun addOutputSurfaceUnsafe(output: ISurfaceOutput) {
+    internal suspend fun addOutputSurfaceUnsafe(
+        output: ISurfaceOutput,
+        surfaceProcessor: ISurfaceProcessorInternal = processor
+    ) {
         try {
-            processor.addOutputSurface(output)
+            surfaceProcessor.addOutputSurface(output)
         } catch (t: Throwable) {
             Logger.w(TAG, "addOutputSurface: Can't add output surface: ${t.message}")
         }
@@ -517,7 +533,8 @@ internal class VideoInput(
 
     private suspend fun addOutputSurfacesUnsafe(
         infoProvider: ISourceInfoProvider? = source?.infoProviderFlow?.value,
-        videoSourceConfig: VideoSourceConfig? = sourceConfig
+        videoSourceConfig: VideoSourceConfig? = sourceConfig,
+        surfaceProcessor: ISurfaceProcessorInternal = processor
     ) {
         if ((videoSourceConfig == null) || (infoProvider == null)) {
             Logger.w(
@@ -536,7 +553,8 @@ internal class VideoInput(
                     surfaceDescriptor,
                     isMirroringRequired,
                     isStreaming
-                )
+                ),
+                surfaceProcessor
             )
         }
     }
@@ -565,7 +583,7 @@ internal class VideoInput(
         }
     }
 
-    internal fun removeOutputSurface(output: Surface) {
+    internal suspend fun removeOutputSurface(output: Surface) {
         processor.removeOutputSurface(output)
     }
 

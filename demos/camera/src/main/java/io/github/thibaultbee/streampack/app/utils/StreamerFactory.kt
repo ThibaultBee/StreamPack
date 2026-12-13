@@ -6,9 +6,9 @@ import android.content.pm.PackageManager
 import androidx.core.app.ActivityCompat
 import io.github.thibaultbee.streampack.app.data.rotation.RotationRepository
 import io.github.thibaultbee.streampack.app.data.storage.DataStoreRepository
-import io.github.thibaultbee.streampack.core.elements.sources.audio.audiorecord.MicrophoneSourceFactory
-import io.github.thibaultbee.streampack.core.elements.sources.video.camera.CameraSourceFactory
-import io.github.thibaultbee.streampack.core.elements.sources.video.camera.extensions.defaultCameraId
+import io.github.thibaultbee.streampack.core.elements.sources.camera.extensions.defaultCameraId
+import io.github.thibaultbee.streampack.core.interfaces.setCameraSource
+import io.github.thibaultbee.streampack.core.interfaces.setMicrophoneSource
 import io.github.thibaultbee.streampack.core.streamers.single.IAudioSingleStreamer
 import io.github.thibaultbee.streampack.core.streamers.single.IVideoSingleStreamer
 import io.github.thibaultbee.streampack.core.streamers.single.SingleStreamer
@@ -36,7 +36,7 @@ class StreamerFactory(
                     application, Manifest.permission.CAMERA
                 ) == PackageManager.PERMISSION_GRANTED
             ) {
-                streamer.setVideoSource(CameraSourceFactory(application.defaultCameraId))
+                streamer.setCameraSource(application.defaultCameraId)
             }
 
             storageRepository.videoConfigFlow.first()?.let {
@@ -49,7 +49,7 @@ class StreamerFactory(
             ) {
                 val audioStreamer = streamer as? IAudioSingleStreamer
                 audioStreamer?.let {
-                    it.setAudioSource(MicrophoneSourceFactory())
+                    it.setMicrophoneSource()
                     storageRepository.audioConfigFlow.first()?.let { config ->
                         it.setAudioConfig(config)
                     }

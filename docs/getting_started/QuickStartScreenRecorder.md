@@ -71,6 +71,25 @@ You will also have to declare the `Service`,
 Create a `MyService` that extends `MediaProjectionService` (so you can customize notifications among
 other things).
 
+`MediaProjectionService` uses the screen as video source by default. Override `setDefaultAudioSource`
+to choose the audio source:
+
+```kotlin
+class MyService : MediaProjectionService<ISingleStreamer>(/* ... */) {
+    @RequiresPermission(Manifest.permission.RECORD_AUDIO)
+    override suspend fun setDefaultAudioSource(
+        streamer: IWithAudioSource,
+        mediaProjection: MediaProjection,
+        extras: Bundle
+    ) {
+        // Audio playback (Android 10+)
+        streamer.setMediaProjectionAudioSource(mediaProjection)
+        // Or the microphone: streamer.setMicrophoneSource()
+        // Or do nothing for no audio
+    }
+}
+```
+
 ## Intent
 
 Create a screen record `Intent` and requests the activity result
