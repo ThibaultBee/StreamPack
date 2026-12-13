@@ -28,7 +28,7 @@ import android.os.Bundle
 import android.os.IBinder
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
-import io.github.thibaultbee.streampack.core.elements.sources.IMediaProjectionSource
+import io.github.thibaultbee.streampack.core.elements.sources.mediaprojection.IMediaProjectionSource
 import io.github.thibaultbee.streampack.core.interfaces.IStreamer
 import io.github.thibaultbee.streampack.core.interfaces.IWithAudioSource
 import io.github.thibaultbee.streampack.core.interfaces.IWithVideoSource

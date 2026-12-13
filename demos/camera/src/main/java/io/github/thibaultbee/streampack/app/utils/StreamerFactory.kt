@@ -6,7 +6,7 @@ import android.content.pm.PackageManager
 import androidx.core.app.ActivityCompat
 import io.github.thibaultbee.streampack.app.data.rotation.RotationRepository
 import io.github.thibaultbee.streampack.app.data.storage.DataStoreRepository
-import io.github.thibaultbee.streampack.core.elements.sources.video.camera.extensions.defaultCameraId
+import io.github.thibaultbee.streampack.core.elements.sources.camera.extensions.defaultCameraId
 import io.github.thibaultbee.streampack.core.interfaces.setCameraSource
 import io.github.thibaultbee.streampack.core.interfaces.setMicrophoneSource
 import io.github.thibaultbee.streampack.core.streamers.single.IAudioSingleStreamer

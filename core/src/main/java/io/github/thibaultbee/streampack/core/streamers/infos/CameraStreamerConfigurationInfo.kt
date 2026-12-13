@@ -19,11 +19,11 @@ import android.content.Context
 import android.util.Range
 import android.util.Size
 import io.github.thibaultbee.streampack.core.elements.endpoints.IEndpoint
-import io.github.thibaultbee.streampack.core.elements.sources.video.camera.extensions.cameraManager
-import io.github.thibaultbee.streampack.core.elements.sources.video.camera.extensions.dynamicRangeProfiles
-import io.github.thibaultbee.streampack.core.elements.sources.video.camera.extensions.getCameraCharacteristics
-import io.github.thibaultbee.streampack.core.elements.sources.video.camera.extensions.getCameraOutputStreamSizes
-import io.github.thibaultbee.streampack.core.elements.sources.video.camera.extensions.targetFps
+import io.github.thibaultbee.streampack.core.elements.sources.camera.extensions.cameraManager
+import io.github.thibaultbee.streampack.core.elements.sources.camera.extensions.dynamicRangeProfiles
+import io.github.thibaultbee.streampack.core.elements.sources.camera.extensions.getCameraCharacteristics
+import io.github.thibaultbee.streampack.core.elements.sources.camera.extensions.getCameraOutputStreamSizes
+import io.github.thibaultbee.streampack.core.elements.sources.camera.extensions.targetFps
 import io.github.thibaultbee.streampack.core.elements.utils.av.video.DynamicRangeProfile
 import io.github.thibaultbee.streampack.core.streamers.single.cameraSingleStreamer
 

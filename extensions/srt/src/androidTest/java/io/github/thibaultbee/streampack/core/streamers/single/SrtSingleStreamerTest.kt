@@ -7,8 +7,8 @@ import android.util.Size
 import androidx.test.filters.LargeTest
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.rule.GrantPermissionRule
-import io.github.thibaultbee.streampack.core.elements.sources.video.camera.extensions.cameraManager
-import io.github.thibaultbee.streampack.core.elements.sources.video.camera.extensions.cameras
+import io.github.thibaultbee.streampack.core.elements.sources.camera.extensions.cameraManager
+import io.github.thibaultbee.streampack.core.elements.sources.camera.extensions.cameras
 import io.github.thibaultbee.streampack.core.interfaces.startStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay

@@ -25,13 +25,13 @@ import androidx.datastore.preferences.preferencesDataStore
 import io.github.thibaultbee.streampack.app.ApplicationConstants.userPrefName
 import io.github.thibaultbee.streampack.core.configuration.mediadescriptor.UriMediaDescriptor
 import io.github.thibaultbee.streampack.core.configuration.mediadescriptor.mediaStoreMediaDescriptor
-import io.github.thibaultbee.streampack.core.elements.sources.video.camera.ICameraSource
-import io.github.thibaultbee.streampack.core.elements.sources.video.camera.extensions.backCameras
-import io.github.thibaultbee.streampack.core.elements.sources.video.camera.extensions.cameraManager
-import io.github.thibaultbee.streampack.core.elements.sources.video.camera.extensions.cameras
-import io.github.thibaultbee.streampack.core.elements.sources.video.camera.extensions.defaultCameraId
-import io.github.thibaultbee.streampack.core.elements.sources.video.camera.extensions.frontCameras
-import io.github.thibaultbee.streampack.core.elements.sources.video.camera.extensions.isBackCamera
+import io.github.thibaultbee.streampack.core.elements.sources.camera.ICameraSource
+import io.github.thibaultbee.streampack.core.elements.sources.camera.extensions.backCameras
+import io.github.thibaultbee.streampack.core.elements.sources.camera.extensions.cameraManager
+import io.github.thibaultbee.streampack.core.elements.sources.camera.extensions.cameras
+import io.github.thibaultbee.streampack.core.elements.sources.camera.extensions.defaultCameraId
+import io.github.thibaultbee.streampack.core.elements.sources.camera.extensions.frontCameras
+import io.github.thibaultbee.streampack.core.elements.sources.camera.extensions.isBackCamera
 import io.github.thibaultbee.streampack.core.interfaces.IWithVideoSource
 import io.github.thibaultbee.streampack.core.interfaces.setCameraSource
 

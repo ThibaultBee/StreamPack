@@ -3,12 +3,12 @@
 There are 2 types of sources:
 
 - frames are captured in a `ByteBuffer`: such as a microphone. `ByteBuffer` sources
-  implement [`IAudioFrameSourceInternal`](https://thibaultbee.github.io/StreamPack/api/streampack-core/io.github.thibaultbee.streampack.core.elements.sources.audio/-i-audio-frame-source-internal/index.html) (for audio) (such as [`MicrophoneSource`](https://thibaultbee.github.io/StreamPack/api/streampack-core/io.github.thibaultbee.streampack.core.elements.sources.audio.audiorecord/-microphone-source/index.html)) and
+  implement [`IAudioFrameSourceInternal`](https://thibaultbee.github.io/StreamPack/api/streampack-core/io.github.thibaultbee.streampack.core.elements.sources.audio/-i-audio-frame-source-internal/index.html) (for audio) (such as [`MicrophoneSource`](https://thibaultbee.github.io/StreamPack/api/streampack-core/io.github.thibaultbee.streampack.core.elements.sources.microphone/-microphone-source/index.html)) and
   `IVideoFrameSourceInternal` (
   for video) (not available).
 - frames are passed to the encoder surface (video only): when the video source can write to
   a `Surface`. Its purpose is to improve encoder performance. For example, it suits camera and
-  screen recorder. `Surface` sources implement [`ISurfaceSourceInternal`](https://thibaultbee.github.io/StreamPack/api/streampack-core/io.github.thibaultbee.streampack.core.elements.sources.video/-i-surface-source-internal/index.html) (such as [`CameraSource`](https://thibaultbee.github.io/StreamPack/api/streampack-core/io.github.thibaultbee.streampack.core.elements.sources.video.camera/-camera-source/index.html)).
+  screen recorder. `Surface` sources implement [`ISurfaceSourceInternal`](https://thibaultbee.github.io/StreamPack/api/streampack-core/io.github.thibaultbee.streampack.core.elements.sources.video/-i-surface-source-internal/index.html) (such as [`CameraSource`](https://thibaultbee.github.io/StreamPack/api/streampack-core/io.github.thibaultbee.streampack.core.elements.sources.camera/-camera-source/index.html)).
 
 ```mermaid
 classDiagram

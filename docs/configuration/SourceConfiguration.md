@@ -26,6 +26,13 @@ streamer.setCameraSource(context.defaultCameraId)
 - [`setMediaProjectionVideoSource`](https://thibaultbee.github.io/StreamPack/api/streampack-core/io.github.thibaultbee.streampack.core.interfaces/set-media-projection-video-source.html) (Screen video recording)
 - [`setBitmapSource`](https://thibaultbee.github.io/StreamPack/api/streampack-core/io.github.thibaultbee.streampack.core.interfaces/set-bitmap-source.html) (Stream a static image)
 
+**Audio and video:**
+
+- [`setMediaProjectionAudioVideoSource`](https://thibaultbee.github.io/StreamPack/api/streampack-core/io.github.thibaultbee.streampack.core.interfaces/set-media-projection-audio-video-source.html) (Screen and audio playback recording from the same `MediaProjection`, Android 10+)
+
+To provide your own linked audio and video sources (for example, a media player), implement
+`IAudioVideoSource.Factory` and call `setAudioVideoSource`.
+
 ```kotlin
 // Switch to a specific camera ID (often "0" for back, "1" for front but you should always query the camera list)
 streamer.setCameraSource("0")
@@ -37,8 +44,7 @@ streamer.setMicrophoneSource(
 )
 
 // Capture the screen and the audio playback from a `MediaProjection`
-streamer.setMediaProjectionVideoSource(mediaProjection)
-streamer.setMediaProjectionAudioSource(mediaProjection)
+streamer.setMediaProjectionAudioVideoSource(mediaProjection)
 
 // Set a static image/bitmap as the video source (useful for "stream starting soon" screens)
 val bitmap = BitmapFactory.decodeResource(context.resources, R.drawable.holding_image)
@@ -82,7 +88,7 @@ streamer.videoInput.sourceFlow.filterNotNull().collect {
 
 Here is how to cast the sources:
 
-* [`MicrophoneSource`](https://thibaultbee.github.io/StreamPack/api/streampack-core/io.github.thibaultbee.streampack.core.elements.sources.audio.audiorecord/-microphone-source/index.html) -> [`IAudioRecordSource`](https://thibaultbee.github.io/StreamPack/api/streampack-core/io.github.thibaultbee.streampack.core.elements.sources.audio.audiorecord/-i-audio-record-source/index.html)
-* [`MediaProjectionAudioSource`](https://thibaultbee.github.io/StreamPack/api/streampack-core/io.github.thibaultbee.streampack.core.elements.sources.audio.audiorecord/-media-projection-audio-source/index.html) -> [`IMediaProjectionSource`](https://thibaultbee.github.io/StreamPack/api/streampack-core/io.github.thibaultbee.streampack.core.elements.sources/-i-media-projection-source/index.html) and [`IAudioRecordSource`](https://thibaultbee.github.io/StreamPack/api/streampack-core/io.github.thibaultbee.streampack.core.elements.sources.audio.audiorecord/-i-audio-record-source/index.html)
-* [`CameraSource`](https://thibaultbee.github.io/StreamPack/api/streampack-core/io.github.thibaultbee.streampack.core.elements.sources.video.camera/-camera-source/index.html) -> [`ICameraSource`](https://thibaultbee.github.io/StreamPack/api/streampack-core/io.github.thibaultbee.streampack.core.elements.sources.video.camera/-i-camera-source/index.html)
-* [`MediaProjectionVideoSource`](https://thibaultbee.github.io/StreamPack/api/streampack-core/io.github.thibaultbee.streampack.core.elements.sources.video.mediaprojection/-media-projection-video-source/index.html) -> [`IMediaProjectionSource`](https://thibaultbee.github.io/StreamPack/api/streampack-core/io.github.thibaultbee.streampack.core.elements.sources/-i-media-projection-source/index.html)
+* [`MicrophoneSource`](https://thibaultbee.github.io/StreamPack/api/streampack-core/io.github.thibaultbee.streampack.core.elements.sources.microphone/-microphone-source/index.html) -> [`IAudioRecordSource`](https://thibaultbee.github.io/StreamPack/api/streampack-core/io.github.thibaultbee.streampack.core.elements.sources.audiorecord/-i-audio-record-source/index.html)
+* [`MediaProjectionAudioSource`](https://thibaultbee.github.io/StreamPack/api/streampack-core/io.github.thibaultbee.streampack.core.elements.sources.mediaprojection/-media-projection-audio-source/index.html) -> [`IMediaProjectionSource`](https://thibaultbee.github.io/StreamPack/api/streampack-core/io.github.thibaultbee.streampack.core.elements.sources.mediaprojection/-i-media-projection-source/index.html) and [`IAudioRecordSource`](https://thibaultbee.github.io/StreamPack/api/streampack-core/io.github.thibaultbee.streampack.core.elements.sources.audiorecord/-i-audio-record-source/index.html)
+* [`CameraSource`](https://thibaultbee.github.io/StreamPack/api/streampack-core/io.github.thibaultbee.streampack.core.elements.sources.camera/-camera-source/index.html) -> [`ICameraSource`](https://thibaultbee.github.io/StreamPack/api/streampack-core/io.github.thibaultbee.streampack.core.elements.sources.camera/-i-camera-source/index.html)
+* [`MediaProjectionVideoSource`](https://thibaultbee.github.io/StreamPack/api/streampack-core/io.github.thibaultbee.streampack.core.elements.sources.mediaprojection/-media-projection-video-source/index.html) -> [`IMediaProjectionSource`](https://thibaultbee.github.io/StreamPack/api/streampack-core/io.github.thibaultbee.streampack.core.elements.sources.mediaprojection/-i-media-projection-source/index.html)
