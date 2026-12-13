@@ -23,8 +23,9 @@ import androidx.test.filters.LargeTest
 import io.github.thibaultbee.streampack.core.configuration.mediadescriptor.UriMediaDescriptor
 import io.github.thibaultbee.streampack.core.elements.encoders.AudioCodecConfig
 import io.github.thibaultbee.streampack.core.elements.encoders.VideoCodecConfig
-import io.github.thibaultbee.streampack.core.elements.sources.audio.audiorecord.MicrophoneSourceFactory
-import io.github.thibaultbee.streampack.core.elements.sources.video.camera.CameraSourceFactory
+import io.github.thibaultbee.streampack.core.elements.sources.video.camera.extensions.defaultCameraId
+import io.github.thibaultbee.streampack.core.interfaces.setCameraSource
+import io.github.thibaultbee.streampack.core.interfaces.setMicrophoneSource
 import io.github.thibaultbee.streampack.core.pipelines.outputs.encoding.IConfigurableAudioEncodingPipelineOutput
 import io.github.thibaultbee.streampack.core.pipelines.outputs.encoding.IConfigurableVideoEncodingPipelineOutput
 import io.github.thibaultbee.streampack.core.streamer.utils.VideoUtils
@@ -65,8 +66,8 @@ class StreamerPipelineFileTest : DeviceTest() {
     @Test
     fun testAudioOrVideoStream() = runTest(timeout = TEST_TIMEOUT) {
         // Add sources
-        streamerPipeline.setAudioSource(MicrophoneSourceFactory())
-        streamerPipeline.setVideoSource(CameraSourceFactory(context))
+        streamerPipeline.setMicrophoneSource()
+        streamerPipeline.setCameraSource(context.defaultCameraId)
 
         // Add outputs
         val audioOnlyOutput =

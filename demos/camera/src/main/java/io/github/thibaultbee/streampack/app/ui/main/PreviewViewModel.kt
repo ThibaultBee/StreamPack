@@ -49,7 +49,6 @@ import io.github.thibaultbee.streampack.core.elements.endpoints.MediaSinkType
 import io.github.thibaultbee.streampack.core.elements.metrics.WithEndpointMetrics
 import io.github.thibaultbee.streampack.core.elements.metrics.metricsFlow
 import io.github.thibaultbee.streampack.core.elements.metrics.writtenBitrateInBps
-import io.github.thibaultbee.streampack.core.elements.sources.audio.audiorecord.MicrophoneSourceFactory
 import io.github.thibaultbee.streampack.core.elements.sources.video.IVideoSource
 import io.github.thibaultbee.streampack.core.elements.sources.video.camera.CameraSettings
 import io.github.thibaultbee.streampack.core.elements.sources.video.camera.ICameraSource
@@ -59,6 +58,7 @@ import io.github.thibaultbee.streampack.core.interfaces.IWithVideoSource
 import io.github.thibaultbee.streampack.core.interfaces.releaseBlocking
 import io.github.thibaultbee.streampack.core.interfaces.setBitmapSource
 import io.github.thibaultbee.streampack.core.interfaces.setCameraSource
+import io.github.thibaultbee.streampack.core.interfaces.setMicrophoneSource
 import io.github.thibaultbee.streampack.core.regulator.controllers.intervalBitrateRegulatorControllerFactory
 import io.github.thibaultbee.streampack.core.streamers.single.IAudioSingleStreamer
 import io.github.thibaultbee.streampack.core.streamers.single.IVideoSingleStreamer
@@ -279,7 +279,7 @@ class PreviewViewModel(private val application: Application) : ObservableViewMod
                             "Audio is disabled"
                         )
                     if (streamer.audioInput.sourceFlow.value == null) {
-                        streamer.setAudioSource(MicrophoneSourceFactory())
+                        streamer.setMicrophoneSource()
                     } else {
                         Log.i(TAG, "Camera source already set")
                     }

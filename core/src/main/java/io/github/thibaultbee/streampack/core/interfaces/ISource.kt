@@ -17,19 +17,29 @@ package io.github.thibaultbee.streampack.core.interfaces
 
 import android.Manifest
 import android.graphics.Bitmap
+import android.media.MediaRecorder
+import android.media.projection.MediaProjection
+import android.os.Build
 import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.TextureView
+import androidx.annotation.RequiresApi
 import androidx.annotation.RequiresPermission
 import io.github.thibaultbee.streampack.core.elements.sources.audio.IAudioSource
+import io.github.thibaultbee.streampack.core.elements.sources.audio.audiorecord.AudioRecordSourceFactory
+import io.github.thibaultbee.streampack.core.elements.sources.audio.audiorecord.MediaProjectionAudioSourceFactory
+import io.github.thibaultbee.streampack.core.elements.sources.audio.audiorecord.MicrophoneSourceFactory
 import io.github.thibaultbee.streampack.core.elements.sources.video.IPreviewableSource
 import io.github.thibaultbee.streampack.core.elements.sources.video.IVideoSource
 import io.github.thibaultbee.streampack.core.elements.sources.video.bitmap.BitmapSourceFactory
 import io.github.thibaultbee.streampack.core.elements.sources.video.camera.CameraSourceFactory
+import io.github.thibaultbee.streampack.core.elements.sources.video.mediaprojection.MediaProjectionVideoSourceFactory
+import io.github.thibaultbee.streampack.core.elements.utils.AudioSourceValue
 import io.github.thibaultbee.streampack.core.elements.utils.RotationValue
 import io.github.thibaultbee.streampack.core.pipelines.inputs.IAudioInput
 import io.github.thibaultbee.streampack.core.pipelines.inputs.IVideoInput
+import java.util.UUID
 
 /**
  * An audio single Streamer
@@ -72,6 +82,11 @@ interface IWithVideoSource {
      * Sets the video source.
      *
      * The previous video source will be released unless its preview is still running.
+     *
+     * For built-in sources, prefer the dedicated extensions: [setCameraSource], [setBitmapSource]
+     * and [setMediaProjectionVideoSource]. Use this method for your own [IVideoSource.Factory].
+     *
+     * @param videoSourceFactory The new video source factory.
      */
     suspend fun setVideoSource(videoSourceFactory: IVideoSource.Factory) {
         videoInput.setSource(videoSourceFactory)
@@ -79,9 +94,43 @@ interface IWithVideoSource {
 }
 
 /**
+ * Sets the device microphone as the new audio source.
+ *
+ * @param audioSource the [MediaRecorder.AudioSource] to use. By default, it is [MediaRecorder.AudioSource.CAMCORDER].
+ * @param effects the audio effects to apply if available on the device. By default, acoustic echo
+ * canceler ([android.media.audiofx.AudioEffect.EFFECT_TYPE_AEC]) and noise suppressor
+ * ([android.media.audiofx.AudioEffect.EFFECT_TYPE_NS]).
+ */
+@RequiresPermission(Manifest.permission.RECORD_AUDIO)
+suspend fun IWithAudioSource.setMicrophoneSource(
+    @AudioSourceValue audioSource: Int = MediaRecorder.AudioSource.CAMCORDER,
+    effects: Set<UUID> = AudioRecordSourceFactory.defaultAudioEffects
+) {
+    setAudioSource(MicrophoneSourceFactory(audioSource, effects))
+}
+
+/**
+ * Sets the audio playback captured from the [MediaProjection] as the new audio source.
+ *
+ * @param mediaProjection the media projection
+ * @param effects the audio effects to apply if available on the device. By default, acoustic echo
+ * canceler ([android.media.audiofx.AudioEffect.EFFECT_TYPE_AEC]) and noise suppressor
+ * ([android.media.audiofx.AudioEffect.EFFECT_TYPE_NS]).
+ */
+@RequiresApi(Build.VERSION_CODES.Q)
+@RequiresPermission(Manifest.permission.RECORD_AUDIO)
+suspend fun IWithAudioSource.setMediaProjectionAudioSource(
+    mediaProjection: MediaProjection,
+    effects: Set<UUID> = AudioRecordSourceFactory.defaultAudioEffects
+) {
+    setAudioSource(MediaProjectionAudioSourceFactory(mediaProjection, effects))
+}
+
+/**
  * Sets the camera [cameraId] as the new video source.
  *
- * Same as [IWithVideoSource.setVideoSource] with a [CameraSourceFactory].
+ * Use [io.github.thibaultbee.streampack.core.elements.sources.video.camera.extensions.defaultCameraId]
+ * to get the default camera id.
  *
  * @param cameraId the camera id
  */
@@ -93,12 +142,24 @@ suspend fun IWithVideoSource.setCameraSource(cameraId: String) {
 /**
  * Sets the [Bitmap] as the new video source.
  *
- * Same as [IWithVideoSource.setVideoSource] with a [BitmapSourceFactory].
- *
  * @param bitmap the [Bitmap] to stream
  */
 suspend fun IWithVideoSource.setBitmapSource(bitmap: Bitmap) {
     setVideoSource(BitmapSourceFactory(bitmap))
+}
+
+/**
+ * Sets the screen captured from the [MediaProjection] as the new video source.
+ *
+ * @param mediaProjection the media projection
+ * @param overrideRotation the rotation in [Surface] rotation ([Surface.ROTATION_0], ...) to force
+ * on the media projection surface. If null, the rotation is taken from the device orientation.
+ */
+suspend fun IWithVideoSource.setMediaProjectionVideoSource(
+    mediaProjection: MediaProjection,
+    @RotationValue overrideRotation: Int? = null
+) {
+    setVideoSource(MediaProjectionVideoSourceFactory(mediaProjection, overrideRotation))
 }
 
 /**

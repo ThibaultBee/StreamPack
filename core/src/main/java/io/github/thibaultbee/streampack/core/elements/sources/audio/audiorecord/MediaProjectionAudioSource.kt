@@ -122,7 +122,7 @@ internal class MediaProjectionAudioSource(
  */
 @OptIn(InternalStreamPackApi::class)
 @RequiresApi(Build.VERSION_CODES.Q)
-class MediaProjectionAudioSourceFactory(
+internal class MediaProjectionAudioSourceFactory(
     private val mediaProjection: MediaProjection,
     effects: Set<UUID> = defaultAudioEffects
 ) : AudioRecordSourceFactory(effects) {

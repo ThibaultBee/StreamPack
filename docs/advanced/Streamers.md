@@ -79,8 +79,8 @@ number of encoders you create. Each encoder will use CPU and memory resources.
 val streamerPipeline = StreamerPipeline(context, withAudio = true, withVideo = true)
 
 // Add sources
-streamerPipeline.setAudioSource(MicrophoneSourceFactory())
-streamerPipeline.setVideoSource(CameraSourceFactory())
+streamerPipeline.setMicrophoneSource()
+streamerPipeline.setCameraSource(context.defaultCameraId)
 
 // Add outputs
 val audioOnlyOutput =

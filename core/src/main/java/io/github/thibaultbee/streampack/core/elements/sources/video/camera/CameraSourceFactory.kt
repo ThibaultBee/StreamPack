@@ -32,7 +32,7 @@ import io.github.thibaultbee.streampack.core.utils.InternalStreamPackApi
  *
  * @param context the application context
  */
-fun CameraSourceFactory(context: Context) =
+internal fun CameraSourceFactory(context: Context) =
     CameraSourceFactory(context.cameraManager.defaultCameraId)
 
 /**
@@ -41,7 +41,7 @@ fun CameraSourceFactory(context: Context) =
  * @param cameraId the camera id to use.
  */
 @OptIn(InternalStreamPackApi::class)
-class CameraSourceFactory(val cameraId: String) : IVideoSource.Factory {
+internal class CameraSourceFactory(val cameraId: String) : IVideoSource.Factory {
     @RequiresPermission(Manifest.permission.CAMERA)
     override suspend fun create(
         context: Context,

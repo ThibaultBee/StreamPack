@@ -172,7 +172,7 @@ internal class BitmapSource(override val bitmap: Bitmap) : AbstractPreviewableSo
  * @param bitmap the [Bitmap] to stream.
  */
 @OptIn(InternalStreamPackApi::class)
-class BitmapSourceFactory(private val bitmap: Bitmap) : IVideoSource.Factory {
+internal class BitmapSourceFactory(private val bitmap: Bitmap) : IVideoSource.Factory {
     override suspend fun create(
         context: Context,
         dispatcherProvider: IVideoDispatcherProvider

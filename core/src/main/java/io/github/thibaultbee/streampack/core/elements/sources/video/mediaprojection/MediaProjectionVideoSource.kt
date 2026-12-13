@@ -171,13 +171,13 @@ internal class MediaProjectionVideoSource(
 }
 
 /**
- * A factory to create a [MediaProjectionVideoSourceFactory].
+ * A factory to create a [MediaProjectionVideoSource].
  *
  * @param mediaProjection The media projection
  * @param overrideRotation The override rotation. If null, the rotation is taken from the device orientation. Use this to force a specific rotation of the media projection surface.
  */
 @OptIn(InternalStreamPackApi::class)
-class MediaProjectionVideoSourceFactory(
+internal class MediaProjectionVideoSourceFactory(
     private val mediaProjection: MediaProjection,
     @RotationValue private val overrideRotation: Int? = null
 ) :

@@ -2,45 +2,55 @@
 
 ## Setting Audio & Video Sources
 
-You can dynamically set or change the audio and video sources in your `Streamer` object by passing a source factory to `setAudioSource` and `setVideoSource`.
+You can dynamically set or change the audio and video sources of your `Streamer` object with the
+`set*Source` extension functions.
 
 ```kotlin
 val streamer = SingleStreamer(context)
 
 // Set microphone and camera sources
-streamer.setAudioSource(MicrophoneSourceFactory())
-streamer.setVideoSource(CameraSourceFactory())
+streamer.setMicrophoneSource()
+streamer.setCameraSource(context.defaultCameraId)
 ```
 
-### Available Source Factories
-
-You can pass any of the following built-in factories to `setAudioSource()` or `setVideoSource()` depending on your needs:
+### Available Sources
 
 **Audio:**
 
-- [`MicrophoneSourceFactory`](https://thibaultbee.github.io/StreamPack/api/streampack-core/io.github.thibaultbee.streampack.core.elements.sources.audio.audiorecord/-microphone-source-factory/index.html) (Standard device microphone)
-- [`MediaProjectionAudioSourceFactory`](https://thibaultbee.github.io/StreamPack/api/streampack-core/io.github.thibaultbee.streampack.core.elements.sources.audio.audiorecord/-media-projection-audio-source-factory/index.html) (Screen audio recording)
+- [`setMicrophoneSource`](https://thibaultbee.github.io/StreamPack/api/streampack-core/io.github.thibaultbee.streampack.core.interfaces/set-microphone-source.html) (Standard device microphone)
+- [`setMediaProjectionAudioSource`](https://thibaultbee.github.io/StreamPack/api/streampack-core/io.github.thibaultbee.streampack.core.interfaces/set-media-projection-audio-source.html) (Screen audio recording, Android 10+)
 
 **Video:**
 
-- [`CameraSourceFactory`](https://thibaultbee.github.io/StreamPack/api/streampack-core/io.github.thibaultbee.streampack.core.elements.sources.video.camera/-camera-source-factory/index.html) (Standard device camera)
-- [`MediaProjectionVideoSourceFactory`](https://thibaultbee.github.io/StreamPack/api/streampack-core/io.github.thibaultbee.streampack.core.elements.sources.video.mediaprojection/-media-projection-video-source-factory/index.html) (Screen video recording)
-- [`BitmapSourceFactory`](https://thibaultbee.github.io/StreamPack/api/streampack-core/io.github.thibaultbee.streampack.core.elements.sources.video.bitmap/-bitmap-source-factory/index.html) (Stream a static image)
-
-!!! note "If you need to stream from a source that isn't provided out of the box, check out the [Creating Custom Sources](../use_cases/CustomSources.md) guide."
-
-### Helpful Source Extensions
-
-StreamPack provides convenient extension functions to quickly configure specific sources without needing to cast them manually:
+- [`setCameraSource`](https://thibaultbee.github.io/StreamPack/api/streampack-core/io.github.thibaultbee.streampack.core.interfaces/set-camera-source.html) (Standard device camera)
+- [`setMediaProjectionVideoSource`](https://thibaultbee.github.io/StreamPack/api/streampack-core/io.github.thibaultbee.streampack.core.interfaces/set-media-projection-video-source.html) (Screen video recording)
+- [`setBitmapSource`](https://thibaultbee.github.io/StreamPack/api/streampack-core/io.github.thibaultbee.streampack.core.interfaces/set-bitmap-source.html) (Stream a static image)
 
 ```kotlin
 // Switch to a specific camera ID (often "0" for back, "1" for front but you should always query the camera list)
-streamer.setCameraSource("0") 
+streamer.setCameraSource("0")
+
+// Use a specific microphone and audio effects
+streamer.setMicrophoneSource(
+    audioSource = MediaRecorder.AudioSource.MIC,
+    effects = setOf(AudioEffect.EFFECT_TYPE_NS)
+)
+
+// Capture the screen and the audio playback from a `MediaProjection`
+streamer.setMediaProjectionVideoSource(mediaProjection)
+streamer.setMediaProjectionAudioSource(mediaProjection)
 
 // Set a static image/bitmap as the video source (useful for "stream starting soon" screens)
 val bitmap = BitmapFactory.decodeResource(context.resources, R.drawable.holding_image)
 streamer.setBitmapSource(bitmap)
 ```
+
+!!! note "The built-in source factories (`CameraSourceFactory`, `MicrophoneSourceFactory`,...) are internal. Use the `set*Source` extensions above instead."
+
+### Custom Sources
+
+`setAudioSource` and `setVideoSource` take a source factory ([`IAudioSource.Factory`](https://thibaultbee.github.io/StreamPack/api/streampack-core/io.github.thibaultbee.streampack.core.elements.sources.audio/-i-audio-source/-factory/index.html) or [`IVideoSource.Factory`](https://thibaultbee.github.io/StreamPack/api/streampack-core/io.github.thibaultbee.streampack.core.elements.sources.video/-i-video-source/-factory/index.html)).
+Use them to stream from a source that isn't provided out of the box. See the [Creating Custom Sources](../use_cases/CustomSources.md) guide.
 
 ## On-the-fly control
 

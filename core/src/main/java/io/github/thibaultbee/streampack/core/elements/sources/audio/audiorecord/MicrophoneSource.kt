@@ -69,7 +69,7 @@ internal class MicrophoneSource(@AudioSourceValue val audioSource: Int) :
  * @param effects a set of audio effects to apply to the audio source
  */
 @OptIn(InternalStreamPackApi::class)
-class MicrophoneSourceFactory(
+internal class MicrophoneSourceFactory(
     @AudioSourceValue val audioSource: Int = MediaRecorder.AudioSource.CAMCORDER,
     effects: Set<UUID> = defaultAudioEffects
 ) :

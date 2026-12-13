@@ -15,6 +15,7 @@
  */
 package io.github.thibaultbee.streampack.services
 
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.Instrumentation.ActivityResult
 import android.content.ComponentName
@@ -28,13 +29,11 @@ import android.os.IBinder
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import io.github.thibaultbee.streampack.core.elements.sources.IMediaProjectionSource
-import io.github.thibaultbee.streampack.core.elements.sources.audio.IAudioSource
-import io.github.thibaultbee.streampack.core.elements.sources.audio.audiorecord.MediaProjectionAudioSourceFactory
-import io.github.thibaultbee.streampack.core.elements.sources.video.IVideoSource
-import io.github.thibaultbee.streampack.core.elements.sources.video.mediaprojection.MediaProjectionVideoSourceFactory
 import io.github.thibaultbee.streampack.core.interfaces.IStreamer
 import io.github.thibaultbee.streampack.core.interfaces.IWithAudioSource
 import io.github.thibaultbee.streampack.core.interfaces.IWithVideoSource
+import io.github.thibaultbee.streampack.core.interfaces.setMediaProjectionAudioSource
+import io.github.thibaultbee.streampack.core.interfaces.setMediaProjectionVideoSource
 import io.github.thibaultbee.streampack.core.utils.extensions.getMediaProjection
 import io.github.thibaultbee.streampack.services.utils.StreamerFactory
 
@@ -116,31 +115,40 @@ abstract class MediaProjectionService<T : IStreamer>(
     }
 
     /**
-     * Creates the default video source.
+     * Sets the default video source on a streamer that has no video source yet.
      *
-     * The default video source is a [MediaProjectionVideoSourceFactory].
+     * By default, the screen is used as video source (see [setMediaProjectionVideoSource]).
+     * Override it to use another video source (with [IWithVideoSource.setVideoSource] or one of the
+     * `set*Source` extensions) or to leave the streamer without video source (do nothing).
      *
+     * @param streamer the streamer of the service
      * @param mediaProjection the media projection
      * @param extras the extras bundle
-     * @return the video source factory
      */
-    protected open fun createDefaultVideoSource(
+    protected open suspend fun setDefaultVideoSource(
+        streamer: IWithVideoSource,
         mediaProjection: MediaProjection,
         extras: Bundle
-    ): IVideoSource.Factory? {
-        return MediaProjectionVideoSourceFactory(mediaProjection)
+    ) {
+        streamer.setMediaProjectionVideoSource(mediaProjection)
     }
 
     /**
-     * Creates the default audio source.
+     * Sets the default audio source on a streamer that has no audio source yet.
      *
+     * For example, use [setMediaProjectionAudioSource] to capture the audio playback or
+     * [io.github.thibaultbee.streampack.core.interfaces.setMicrophoneSource] to capture the
+     * microphone. Do nothing to leave the streamer without audio source.
+     *
+     * @param streamer the streamer of the service
      * @param mediaProjection the media projection
      * @param extras the extras bundle
-     * @return the audio source factory
      */
-    protected abstract fun createDefaultAudioSource(
-        mediaProjection: MediaProjection, extras: Bundle
-    ): IAudioSource.Factory?
+    protected abstract suspend fun setDefaultAudioSource(
+        streamer: IWithAudioSource,
+        mediaProjection: MediaProjection,
+        extras: Bundle
+    )
 
     /**
      * Sets the media projection to the streamer.
@@ -153,6 +161,7 @@ abstract class MediaProjectionService<T : IStreamer>(
      * @param mediaProjection the media projection to set
      * @param extras the extras bundle
      */
+    @SuppressLint("MissingPermission") // RECORD_AUDIO is required to capture media projection audio
     protected open suspend fun setStreamerMediaProjection(
         streamer: T,
         mediaProjection: MediaProjection,
@@ -165,12 +174,9 @@ abstract class MediaProjectionService<T : IStreamer>(
         if (streamer is IWithVideoSource) {
             val videoSource = streamer.videoInput.sourceFlow.value
             if (videoSource is IMediaProjectionSource) {
-                streamer.setVideoSource(MediaProjectionVideoSourceFactory(mediaProjection))
+                streamer.setMediaProjectionVideoSource(mediaProjection)
             } else if (videoSource == null) {
-                createDefaultVideoSource(
-                    mediaProjection,
-                    extras
-                )?.let { streamer.setVideoSource(it) }
+                setDefaultVideoSource(streamer, mediaProjection, extras)
             }
         }
 
@@ -178,17 +184,14 @@ abstract class MediaProjectionService<T : IStreamer>(
             val audioSource = streamer.audioInput.sourceFlow.value
             if (audioSource is IMediaProjectionSource) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    streamer.setAudioSource(MediaProjectionAudioSourceFactory(mediaProjection))
+                    streamer.setMediaProjectionAudioSource(mediaProjection)
                 } else {
                     throw UnsupportedOperationException(
                         "Media projection audio source is not supported on this version of Android"
                     )
                 }
             } else if (audioSource == null) {
-                createDefaultAudioSource(
-                    mediaProjection,
-                    extras
-                )?.let { streamer.setAudioSource(it) }
+                setDefaultAudioSource(streamer, mediaProjection, extras)
             }
         }
     }

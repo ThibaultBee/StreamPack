@@ -320,7 +320,7 @@ internal sealed class AudioRecordSource : IAudioSourceInternal, IAudioRecordSour
 }
 
 @OptIn(InternalStreamPackApi::class)
-abstract class AudioRecordSourceFactory(
+internal abstract class AudioRecordSourceFactory(
     protected val effects: Set<UUID>
 ) : IAudioSource.Factory {
     /**
