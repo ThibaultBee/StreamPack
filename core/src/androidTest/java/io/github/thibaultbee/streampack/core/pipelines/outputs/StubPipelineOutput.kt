@@ -17,94 +17,35 @@ package io.github.thibaultbee.streampack.core.pipelines.outputs
 
 import android.util.Size
 import android.view.Surface
-import io.github.thibaultbee.streampack.core.configuration.mediadescriptor.MediaDescriptor
 import io.github.thibaultbee.streampack.core.elements.data.RawFrame
 import io.github.thibaultbee.streampack.core.elements.encoders.AudioCodecConfig
-import io.github.thibaultbee.streampack.core.elements.encoders.IEncoder
 import io.github.thibaultbee.streampack.core.elements.encoders.VideoCodecConfig
-import io.github.thibaultbee.streampack.core.elements.endpoints.IEndpoint
-import io.github.thibaultbee.streampack.core.elements.sources.video.VideoSourceConfig
-import io.github.thibaultbee.streampack.core.elements.utils.RotationValue
+import io.github.thibaultbee.streampack.core.elements.sources.audio.AudioSourceConfig
 import io.github.thibaultbee.streampack.core.elements.utils.extensions.sourceConfig
 import io.github.thibaultbee.streampack.core.logger.Logger
-import io.github.thibaultbee.streampack.core.pipelines.outputs.encoding.IConfigurableAudioEncodingPipelineOutput
-import io.github.thibaultbee.streampack.core.pipelines.outputs.encoding.IConfigurableVideoEncodingPipelineOutput
-import io.github.thibaultbee.streampack.core.regulator.controllers.IBitrateRegulatorController
+import io.github.thibaultbee.streampack.core.pipelines.StreamerPipeline
 import io.github.thibaultbee.streampack.core.utils.InternalStreamPackApi
 import io.github.thibaultbee.streampack.core.utils.SurfaceUtils
-import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
+/**
+ * A stub output that consumes audio and/or video from the pipeline while it streams.
+ *
+ * It follows the [IPipelineConnection] rules: its video surface is registered once, enabled while
+ * streaming, and the connection is closed on [release].
+ */
 @OptIn(InternalStreamPackApi::class)
-open class StubAudioAsyncPipelineOutput :
-    StubPipelineOutput(withAudio = true, withVideo = false),
-    IAudioSyncPipelineOutputInternal {
+open class StubPipelineOutput(
+    protected val connection: IPipelineConnection,
+    private val resolution: Size = Size(640, 480)
+) : IPipelineOutputInternal, IAudioFrameSink {
+    override val withAudio = connection.audio != null
+    override val withVideo = connection.video != null
 
-    private val _audioFrameFlow = MutableStateFlow<RawFrame?>(null)
-    val audioFrameFlow = _audioFrameFlow.asStateFlow()
-
-    override suspend fun queueAudioFrame(frame: RawFrame) {
-        _audioFrameFlow.emit(frame)
-    }
-}
-
-@OptIn(InternalStreamPackApi::class)
-open class StubVideoSurfacePipelineOutput(resolution: Size) :
-    StubPipelineOutput(withAudio = false, withVideo = true),
-    IVideoSurfacePipelineOutputInternal {
-
-    override val targetRotation = Surface.ROTATION_0
-    override suspend fun setTargetRotation(@RotationValue rotation: Int) = Unit
-
-    private val _surfaceFlow =
-        MutableStateFlow<SurfaceDescriptor?>(
-            SurfaceDescriptor(
-                SurfaceUtils.createSurface(resolution),
-                resolution
-            )
-        )
-    override val surfaceFlow = _surfaceFlow.asStateFlow()
-}
-
-@OptIn(InternalStreamPackApi::class)
-class StubAudioSyncVideoSurfacePipelineOutput(resolution: Size) :
-    StubPipelineOutput(withAudio = true, withVideo = true),
-    IAudioSyncPipelineOutputInternal, IVideoSurfacePipelineOutputInternal {
-
-    override val targetRotation = Surface.ROTATION_0
-    override suspend fun setTargetRotation(@RotationValue rotation: Int) = Unit
-
-    private val _surfaceFlow =
-        MutableStateFlow<SurfaceDescriptor?>(
-            SurfaceDescriptor(
-                SurfaceUtils.createSurface(resolution),
-                resolution
-            )
-        )
-    override val surfaceFlow = _surfaceFlow.asStateFlow()
-
-    private val _audioFrameFlow = MutableStateFlow<RawFrame?>(null)
-    val audioFrameFlow = _audioFrameFlow.asStateFlow()
-
-    override suspend fun queueAudioFrame(frame: RawFrame) {
-        _audioFrameFlow.emit(frame)
-    }
-}
-
-abstract class StubPipelineOutput(
-    override val withAudio: Boolean,
-    override val withVideo: Boolean,
-    coroutineDispatcher: CoroutineDispatcher = Dispatchers.Default,
-) :
-    IPipelineOutput {
-    protected val coroutineScope = CoroutineScope(coroutineDispatcher)
+    private val mutex = Mutex()
 
     private val _throwableFlow = MutableStateFlow<Throwable?>(null)
     override val throwableFlow = _throwableFlow.asStateFlow()
@@ -112,191 +53,137 @@ abstract class StubPipelineOutput(
     private val _isStreamingFlow = MutableStateFlow(false)
     override val isStreamingFlow = _isStreamingFlow.asStateFlow()
 
-    override suspend fun startStream() {
-        Logger.i(TAG, "Start stream called")
-        if (isStreamingFlow.value) {
-            Logger.w(TAG, "Stream is already running")
-            return
-        }
-        _isStreamingFlow.emit(true)
-        Logger.i(TAG, "Stream started")
-    }
-
-    override suspend fun stopStream() {
-        Logger.i(TAG, "Stop stream called")
-        if (!isStreamingFlow.value) {
-            Logger.w(TAG, "Stream is not running")
-            return
-        }
-
-        _isStreamingFlow.emit(false)
-        Logger.i(TAG, "Stream Stopped")
-    }
-
-    override suspend fun release() {
-        Logger.i(TAG, "Release called")
-    }
-
-    companion object {
-        private const val TAG = "DummyPipelineOutput"
-    }
-}
-
-@OptIn(InternalStreamPackApi::class)
-class StubAudioSyncVideoSurfacePipelineOutputInternal(resolution: Size) :
-    StubPipelineOutputInternal(hasAudio = true, hasVideo = true),
-    IAudioSyncPipelineOutputInternal, IVideoSurfacePipelineOutputInternal {
-
-    override val targetRotation = Surface.ROTATION_0
-    override suspend fun setTargetRotation(@RotationValue rotation: Int) = Unit
-
-    private val _surfaceFlow =
-        MutableStateFlow<SurfaceDescriptor?>(
-            SurfaceDescriptor(
-                SurfaceUtils.createSurface(resolution),
-                resolution
-            )
-        )
-    override val surfaceFlow = _surfaceFlow.asStateFlow()
-
     private val _audioFrameFlow = MutableStateFlow<RawFrame?>(null)
     val audioFrameFlow = _audioFrameFlow.asStateFlow()
+
+    private val surface: Surface? = if (withVideo) SurfaceUtils.createSurface(resolution) else null
+    private var isSurfaceAdded = false
 
     override suspend fun queueAudioFrame(frame: RawFrame) {
         _audioFrameFlow.emit(frame)
     }
-}
 
-@OptIn(InternalStreamPackApi::class)
-class StubVideoSurfacePipelineOutputInternal(resolution: Size) :
-    StubPipelineOutputInternal(hasAudio = false, hasVideo = true),
-    IVideoSurfacePipelineOutputInternal {
-
-    override val targetRotation = Surface.ROTATION_0
-    override suspend fun setTargetRotation(@RotationValue rotation: Int) = Unit
-
-    private val _surfaceFlow =
-        MutableStateFlow<SurfaceDescriptor?>(
-            SurfaceDescriptor(
-                SurfaceUtils.createSurface(resolution),
-                resolution
-            )
-        )
-    override val surfaceFlow = _surfaceFlow.asStateFlow()
-}
-
-@OptIn(InternalStreamPackApi::class)
-abstract class StubPipelineOutputInternal(hasAudio: Boolean, hasVideo: Boolean) :
-    StubPipelineOutput(hasAudio, hasVideo),
-    IPipelineEventOutputInternal {
-
-    override var streamEventListener: IPipelineEventOutputInternal.Listener? = null
+    /**
+     * Sets the audio source configuration this output needs, or `null` to remove it.
+     */
+    suspend fun setAudioSourceConfig(config: AudioSourceConfig?) {
+        requireNotNull(connection.audio).setSourceConfig(config)
+    }
 
     override suspend fun startStream() {
-        streamEventListener?.onStartStream()
-        super.startStream()
+        Logger.i(TAG, "Start stream called")
+        mutex.withLock {
+            if (isStreamingFlow.value) {
+                Logger.w(TAG, "Stream is already running")
+                return
+            }
+            try {
+                if (withAudio) {
+                    when (val audio = requireNotNull(connection.audio) { "Pipeline has no audio" }) {
+                        is ISyncAudioPipelineConsumer -> audio.start(this)
+                        is IAsyncAudioPipelineConsumer -> audio.start()
+                        else -> throw UnsupportedOperationException("Unknown audio consumer: $audio")
+                    }
+                }
+                if (withVideo) {
+                    val video = requireNotNull(connection.video) { "Pipeline has no video" }
+                    val surface = requireNotNull(surface)
+                    if (!isSurfaceAdded) {
+                        video.addSurface(SurfaceDescriptor(surface, resolution))
+                        isSurfaceAdded = true
+                    }
+                    video.start()
+                    video.setSurfaceEnabled(surface, true)
+                }
+                _isStreamingFlow.emit(true)
+                Logger.i(TAG, "Stream started")
+            } catch (t: Throwable) {
+                stopStreamUnsafe()
+                throw t
+            }
+        }
     }
 
     override suspend fun stopStream() {
-        streamEventListener?.onStopStream()
-        super.stopStream()
+        Logger.i(TAG, "Stop stream called")
+        mutex.withLock {
+            stopStreamUnsafe()
+        }
+    }
+
+    private suspend fun stopStreamUnsafe() {
+        _isStreamingFlow.emit(false)
+        if (withVideo) {
+            surface?.let { connection.video?.setSurfaceEnabled(it, false) }
+            connection.video?.stop()
+        }
+        if (withAudio) {
+            connection.audio?.stop()
+        }
+        Logger.i(TAG, "Stream stopped")
+    }
+
+    override suspend fun release() {
+        Logger.i(TAG, "Release called")
+        mutex.withLock {
+            _isStreamingFlow.emit(false)
+            connection.close()
+        }
+        surface?.release()
+    }
+
+    companion object {
+        private const val TAG = "StubPipelineOutput"
     }
 }
 
+/**
+ * A stub audio output with an audio configuration.
+ */
 @OptIn(InternalStreamPackApi::class)
-internal class StubAudioSyncConfigurableEncodingPipelineOutputInternal :
-    StubAudioAsyncPipelineOutput(),
-    IConfigurableAudioEncodingPipelineOutput,
-    IConfigurableAudioPipelineOutputInternal {
-    override var audioConfigEventListener: IConfigurableAudioPipelineOutputInternal.Listener? = null
-
+class StubAudioConfigurablePipelineOutput(connection: IPipelineConnection) :
+    StubPipelineOutput(connection) {
     private val _audioCodecConfigFlow = MutableStateFlow<AudioCodecConfig?>(null)
-    override val audioCodecConfigFlow = _audioCodecConfigFlow.asStateFlow()
-    override val audioSourceConfigFlow = audioCodecConfigFlow.map { it?.sourceConfig }.stateIn(
-        coroutineScope,
-        SharingStarted.Eagerly, null
-    )
+    val audioCodecConfigFlow = _audioCodecConfigFlow.asStateFlow()
 
-    override val audioEncoder: IEncoder? = null
-
-    override suspend fun setAudioCodecConfig(audioCodecConfig: AudioCodecConfig) {
-        audioConfigEventListener?.onSetAudioSourceConfig(audioCodecConfig.sourceConfig)
+    suspend fun setAudioCodecConfig(audioCodecConfig: AudioCodecConfig) {
+        requireNotNull(connection.audio).setSourceConfig(audioCodecConfig.sourceConfig)
         _audioCodecConfigFlow.emit(audioCodecConfig)
     }
+}
 
-    override suspend fun invalidateAudioCodecConfig() {
-        _audioCodecConfigFlow.emit(null)
-    }
+/**
+ * A stub video output with a video configuration.
+ */
+@OptIn(InternalStreamPackApi::class)
+class StubVideoConfigurablePipelineOutput(connection: IPipelineConnection) :
+    StubPipelineOutput(connection, resolution = Size(1280, 720)) {
+    private val _videoCodecConfigFlow = MutableStateFlow<VideoCodecConfig?>(null)
+    val videoCodecConfigFlow = _videoCodecConfigFlow.asStateFlow()
 
-    override val endpoint: IEndpoint
-        get() = TODO("Not yet implemented")
-
-    override var bitrateRegulatorControllerFactory: IBitrateRegulatorController.Factory?
-        get() = TODO("Not yet implemented")
-        set(value) {}
-
-    override suspend fun open(descriptor: MediaDescriptor) {
-        TODO("Not yet implemented")
-    }
-
-    override val isOpenFlow: StateFlow<Boolean>
-        get() = TODO("Not yet implemented")
-
-    override suspend fun close() {
-        TODO("Not yet implemented")
-    }
-
-    override suspend fun startStream(descriptor: MediaDescriptor) {
-        TODO("Not yet implemented")
+    suspend fun setVideoCodecConfig(videoCodecConfig: VideoCodecConfig) {
+        requireNotNull(connection.video).setSourceConfig(videoCodecConfig.sourceConfig)
+        _videoCodecConfigFlow.emit(videoCodecConfig)
     }
 }
 
 @OptIn(InternalStreamPackApi::class)
-internal class StubVideoSurfaceConfigurableEncodingPipelineOutputInternal :
-    StubVideoSurfacePipelineOutput(resolution = Size(1280, 720)),
-    IConfigurableVideoEncodingPipelineOutput,
-    IConfigurableVideoPipelineOutputInternal {
-
-    override var videoConfigEventListener: IConfigurableVideoPipelineOutputInternal.Listener? = null
-
-    private val _videoCodecConfigFlow = MutableStateFlow<VideoCodecConfig?>(null)
-    override val videoCodecConfigFlow = _videoCodecConfigFlow.asStateFlow()
-    override val videoSourceConfigFlow: StateFlow<VideoSourceConfig?> =
-        videoCodecConfigFlow.map { it?.sourceConfig }.stateIn(
-            coroutineScope,
-            SharingStarted.Eagerly, null
-        )
-
-    override val videoEncoder: IEncoder? = null
-
-    override suspend fun setVideoCodecConfig(videoCodecConfig: VideoCodecConfig) {
-        videoConfigEventListener?.onSetVideoSourceConfig(videoCodecConfig.sourceConfig)
-        _videoCodecConfigFlow.emit(videoCodecConfig)
-    }
-
-    override suspend fun invalidateVideoCodecConfig() {
-        _videoCodecConfigFlow.emit(null)
-    }
-
-    override val endpoint: IEndpoint
-        get() = TODO("Not yet implemented")
-
-    override var bitrateRegulatorControllerFactory: IBitrateRegulatorController.Factory?
-        get() = TODO("Not yet implemented")
-        set(value) {}
-
-    override suspend fun open(descriptor: MediaDescriptor) {
-        TODO("Not yet implemented")
-    }
-
-    override val isOpenFlow: StateFlow<Boolean>
-        get() = TODO("Not yet implemented")
-
-    override suspend fun close() {
-        TODO("Not yet implemented")
-    }
-
-    override suspend fun startStream(descriptor: MediaDescriptor) {
-        TODO("Not yet implemented")
-    }
+fun StreamerPipeline.createStubOutput(
+    withAudio: Boolean = true,
+    withVideo: Boolean = true,
+    resolution: Size = Size(640, 480)
+) = createOutput(withAudio, withVideo) { connection, _, _ ->
+    StubPipelineOutput(connection, resolution)
 }
+
+@OptIn(InternalStreamPackApi::class)
+fun StreamerPipeline.createStubAudioConfigurableOutput() =
+    createOutput(withAudio = true, withVideo = false) { connection, _, _ ->
+        StubAudioConfigurablePipelineOutput(connection)
+    }
+
+@OptIn(InternalStreamPackApi::class)
+fun StreamerPipeline.createStubVideoConfigurableOutput() =
+    createOutput(withAudio = false, withVideo = true) { connection, _, _ ->
+        StubVideoConfigurablePipelineOutput(connection)
+    }

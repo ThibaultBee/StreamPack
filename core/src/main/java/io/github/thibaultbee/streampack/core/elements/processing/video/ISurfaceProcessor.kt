@@ -78,4 +78,15 @@ interface ISurfaceProcessorInternal : ISurfaceProcessor, SuspendReleasable {
     suspend fun removeOutputSurface(surface: Surface)
 
     suspend fun removeAllOutputSurfaces()
+
+    /**
+     * Enables or disables drawing into an output surface.
+     *
+     * A disabled output surface stays registered (for example, it is still used to size a
+     * snapshot) but no frame is drawn into it.
+     *
+     * Returns once the change has been applied on the processor thread: when [isEnabled] is
+     * `false`, no draw into [surface] is in progress and none will start.
+     */
+    suspend fun setOutputSurfaceEnabled(surface: Surface, isEnabled: Boolean)
 }

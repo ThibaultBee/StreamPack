@@ -16,6 +16,7 @@
 package io.github.thibaultbee.streampack.core.pipelines.outputs.encoding
 
 import android.content.Context
+import android.util.Size
 import android.view.Surface
 import io.github.thibaultbee.streampack.core.configuration.mediadescriptor.MediaDescriptor
 import io.github.thibaultbee.streampack.core.elements.data.Frame
@@ -31,28 +32,28 @@ import io.github.thibaultbee.streampack.core.elements.encoders.mediacodec.MediaC
 import io.github.thibaultbee.streampack.core.elements.encoders.mediacodec.MediaCodecEncoderDispatchers
 import io.github.thibaultbee.streampack.core.elements.encoders.mediacodec.VideoEncoderConfig
 import io.github.thibaultbee.streampack.core.elements.encoders.rotateFromNaturalOrientation
+import io.github.thibaultbee.streampack.core.elements.endpoints.DynamicEndpointFactory
 import io.github.thibaultbee.streampack.core.elements.endpoints.IEndpoint
 import io.github.thibaultbee.streampack.core.elements.endpoints.IEndpointInternal
-import io.github.thibaultbee.streampack.core.elements.sources.audio.AudioSourceConfig
-import io.github.thibaultbee.streampack.core.elements.sources.video.VideoSourceConfig
 import io.github.thibaultbee.streampack.core.elements.utils.RotationValue
 import io.github.thibaultbee.streampack.core.elements.utils.extensions.close
+import io.github.thibaultbee.streampack.core.elements.utils.extensions.displayRotation
 import io.github.thibaultbee.streampack.core.elements.utils.extensions.flush
 import io.github.thibaultbee.streampack.core.elements.utils.extensions.sourceConfig
 import io.github.thibaultbee.streampack.core.logger.Logger
 import io.github.thibaultbee.streampack.core.pipelines.DispatcherProvider.Companion.THREAD_NAME_ENCODER_OUTPUT_PREFIX
 import io.github.thibaultbee.streampack.core.pipelines.IDispatcherProvider
-import io.github.thibaultbee.streampack.core.pipelines.outputs.IAudioCallbackPipelineOutputInternal
-import io.github.thibaultbee.streampack.core.pipelines.outputs.IAudioSyncPipelineOutputInternal
-import io.github.thibaultbee.streampack.core.pipelines.outputs.IConfigurableAudioPipelineOutputInternal
-import io.github.thibaultbee.streampack.core.pipelines.outputs.IConfigurableVideoPipelineOutputInternal
-import io.github.thibaultbee.streampack.core.pipelines.outputs.IPipelineEventOutputInternal
-import io.github.thibaultbee.streampack.core.pipelines.outputs.IVideoSurfacePipelineOutputInternal
+import io.github.thibaultbee.streampack.core.pipelines.StreamerPipeline
+import io.github.thibaultbee.streampack.core.pipelines.outputs.IAsyncAudioPipelineConsumer
+import io.github.thibaultbee.streampack.core.pipelines.outputs.IAudioFrameSink
+import io.github.thibaultbee.streampack.core.pipelines.outputs.IPipelineConnection
+import io.github.thibaultbee.streampack.core.pipelines.outputs.ISyncAudioPipelineConsumer
 import io.github.thibaultbee.streampack.core.pipelines.outputs.SurfaceDescriptor
 import io.github.thibaultbee.streampack.core.pipelines.outputs.isStreaming
 import io.github.thibaultbee.streampack.core.regulator.controllers.IBitrateRegulatorController
 import io.github.thibaultbee.streampack.core.utils.InternalStreamPackApi
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
@@ -78,8 +79,8 @@ import java.util.concurrent.atomic.AtomicBoolean
  * audio and video.
  *
  * @param context The application context
- * @param withAudio whether the output has audio.
- * @param withVideo whether the output has video.
+ * @param connection The connection to the pipeline. The output has audio if it has an audio consumer,
+ * and video if it has a video consumer.
  * @param endpointFactory The endpoint factory implementation
  * @param defaultRotation The default rotation in [Surface] rotation ([Surface.ROTATION_0], ...). By default, it is the current device orientation.
  * @param dispatcherProvider The dispatcher provider to use for coroutine dispatching
@@ -87,14 +88,14 @@ import java.util.concurrent.atomic.AtomicBoolean
 @InternalStreamPackApi
 internal class EncodingPipelineOutput(
     private val context: Context,
-    override val withAudio: Boolean,
-    override val withVideo: Boolean,
+    private val connection: IPipelineConnection,
     endpointFactory: IEndpoint.Factory,
     @RotationValue defaultRotation: Int,
     private val dispatcherProvider: IDispatcherProvider
-) : IConfigurableAudioVideoEncodingPipelineOutput, IEncodingPipelineOutputInternal,
-    IVideoSurfacePipelineOutputInternal, IAudioSyncPipelineOutputInternal,
-    IAudioCallbackPipelineOutputInternal {
+) : IEncodingPipelineOutputInternal, IAudioFrameSink {
+    override val withAudio = connection.audio != null
+    override val withVideo = connection.video != null
+
     private val coroutineScope = CoroutineScope(dispatcherProvider.default + SupervisorJob())
     private val coroutineDispatcher = dispatcherProvider.default
 
@@ -137,17 +138,13 @@ internal class EncodingPipelineOutput(
     private val videoWriteMutex = Mutex()
 
     // INPUTS
-    override var audioFrameRequestedListener: IEncoderInternal.IAsyncByteBufferInput.OnFrameRequestedListener? =
-        null
-
-    private val _surfaceFlow = MutableStateFlow<SurfaceDescriptor?>(null)
-
     /**
-     * The surface used to encode video.
+     * The video encoder input surface registered to the pipeline.
      *
-     * It is emitted when the video configuration changed and after a [stopStream] (async).
+     * It is registered when the video encoder is configured or reset, and unregistered before the
+     * video encoder is reset or released. It is only drawn into while streaming.
      */
-    override val surfaceFlow = _surfaceFlow.asStateFlow()
+    private var surface: SurfaceDescriptor? = null
 
     // ENCODERS
     private var audioInput: IEncoderInternal.ISyncByteBufferInput? = null
@@ -193,7 +190,7 @@ internal class EncodingPipelineOutput(
      * The target rotation in [Surface] rotation ([Surface.ROTATION_0], ...)
      */
     @RotationValue
-    override var targetRotation = defaultRotation
+    var targetRotation = defaultRotation
         private set
 
     /**
@@ -228,25 +225,6 @@ internal class EncodingPipelineOutput(
 
     private val _isStreamingFlow = MutableStateFlow(false)
     override val isStreamingFlow = _isStreamingFlow.asStateFlow()
-
-    /**
-     * Called when audio configuration is set.
-     * The purpose is to validate and apply audio configuration to the source.
-     */
-    override var audioConfigEventListener: IConfigurableAudioPipelineOutputInternal.Listener? = null
-
-    /**
-     * Called when video configuration is set.
-     * The purpose is to validate and apply video configuration to the source.
-     */
-    override var videoConfigEventListener: IConfigurableVideoPipelineOutputInternal.Listener? = null
-
-    /**
-     * Called when stream starts.
-     * It is called after the endpoint is started.
-     * The purpose is to start any other required components.
-     */
-    override var streamEventListener: IPipelineEventOutputInternal.Listener? = null
 
     /**
      * Manages error on stream.
@@ -298,6 +276,7 @@ internal class EncodingPipelineOutput(
     }
 
     init {
+
         coroutineScope.launch {
             isStreamingFlow.collect { isStreaming ->
                 if (isStreaming) {
@@ -356,8 +335,6 @@ internal class EncodingPipelineOutput(
 
     private val _audioCodecConfigFlow = MutableStateFlow<AudioCodecConfig?>(null)
     override val audioCodecConfigFlow = _audioCodecConfigFlow.asStateFlow()
-    private val _audioSourceConfigFlow = MutableStateFlow<AudioSourceConfig?>(null)
-    override val audioSourceConfigFlow = _audioSourceConfigFlow.asStateFlow()
 
     private val audioCodecConfig: AudioCodecConfig?
         get() = audioCodecConfigFlow.value
@@ -377,16 +354,20 @@ internal class EncodingPipelineOutput(
             return
         }
 
-        audioConfigEventListener?.onSetAudioSourceConfig(audioCodecConfig.sourceConfig)
+        // Throws if the pipeline rejects the configuration
+        connection.audio?.setSourceConfig(audioCodecConfig.sourceConfig)
 
         try {
             applyAudioCodecConfig(audioCodecConfig)
             _audioCodecConfigFlow.emit(audioCodecConfig)
-            _audioSourceConfigFlow.emit(audioCodecConfig.sourceConfig)
         } catch (t: Throwable) {
             withContext(NonCancellable) {
                 _audioCodecConfigFlow.emit(null)
-                _audioSourceConfigFlow.emit(null)
+                try {
+                    connection.audio?.setSourceConfig(null)
+                } catch (t2: Throwable) {
+                    Logger.w(TAG, "Can't remove audio source config: ${t2.message}")
+                }
             }
             throw t
         }
@@ -408,7 +389,9 @@ internal class EncodingPipelineOutput(
     }
 
     private fun buildAudioEncoder(audioConfig: AudioCodecConfig): IEncoderInternal {
-        val mode = if (audioFrameRequestedListener != null) {
+        val frameRequestedListener =
+            (connection.audio as? IAsyncAudioPipelineConsumer)?.frameRequestedListener
+        val mode = if (frameRequestedListener != null) {
             EncoderMode.ASYNC
         } else {
             EncoderMode.SYNC
@@ -422,7 +405,7 @@ internal class EncodingPipelineOutput(
 
         when (audioEncoder.input) {
             is MediaCodecEncoder.AsyncByteBufferInput -> {
-                audioEncoder.input.listener = requireNotNull(audioFrameRequestedListener) {
+                audioEncoder.input.listener = requireNotNull(frameRequestedListener) {
                     "Audio frame requested listener is not set"
                 }
             }
@@ -446,7 +429,11 @@ internal class EncodingPipelineOutput(
 
             withContext(NonCancellable) {
                 _audioCodecConfigFlow.emit(null)
-                _audioSourceConfigFlow.emit(null)
+                try {
+                    connection.audio?.setSourceConfig(null)
+                } catch (t: Throwable) {
+                    Logger.w(TAG, "Can't remove audio source config: ${t.message}")
+                }
                 try {
                     audioEncoderInternal?.release()
                 } catch (t: Throwable) {
@@ -457,6 +444,12 @@ internal class EncodingPipelineOutput(
         }
     }
 
+    /**
+     * Receives the audio frames from the pipeline, in push mode.
+     *
+     * Their configuration is the one this output set: the pipeline doesn't change it while the
+     * audio input streams.
+     */
     override suspend fun queueAudioFrame(frame: RawFrame) {
         /**
          * Avoid deadlock when trying to start/stop the stream.
@@ -485,9 +478,6 @@ internal class EncodingPipelineOutput(
     private val _videoCodecConfigFlow = MutableStateFlow<VideoCodecConfig?>(null)
     override val videoCodecConfigFlow = _videoCodecConfigFlow.asStateFlow()
 
-    private val _videoSourceConfigFlow = MutableStateFlow<VideoSourceConfig?>(null)
-    override val videoSourceConfigFlow = _videoSourceConfigFlow.asStateFlow()
-
     private val videoCodecConfig: VideoCodecConfig?
         get() = videoCodecConfigFlow.value
 
@@ -506,16 +496,20 @@ internal class EncodingPipelineOutput(
             return
         }
 
-        videoConfigEventListener?.onSetVideoSourceConfig(videoCodecConfig.sourceConfig)
+        // Throws if the pipeline rejects the configuration
+        connection.video?.setSourceConfig(videoCodecConfig.sourceConfig)
 
         try {
             applyVideoCodecConfig(videoCodecConfig)
             _videoCodecConfigFlow.emit(videoCodecConfig)
-            _videoSourceConfigFlow.emit(videoCodecConfig.sourceConfig)
         } catch (t: Throwable) {
             withContext(NonCancellable) {
                 _videoCodecConfigFlow.emit(null)
-                _videoSourceConfigFlow.emit(null)
+                try {
+                    connection.video?.setSourceConfig(null)
+                } catch (t2: Throwable) {
+                    Logger.w(TAG, "Can't remove video source config: ${t2.message}")
+                }
             }
             throw t
         }
@@ -541,17 +535,62 @@ internal class EncodingPipelineOutput(
         val rotatedVideoConfig =
             videoConfig.rotateFromNaturalOrientation(context, targetRotation)
 
-        // Release codec instance
+        // Release codec instance, once the pipeline does not draw into its surface anymore
         videoEncoderInternal?.let { encoder ->
-            if (encoder.input is MediaCodecEncoder.SurfaceInput) {
-                _surfaceFlow.tryEmit(null)
-            }
+            unregisterVideoSurface()
             encoder.release()
         }
 
         // Prepare new codec instance
-        return buildVideoEncoder(rotatedVideoConfig).apply {
-            configure()
+        val encoder = buildVideoEncoder(rotatedVideoConfig)
+        try {
+            encoder.configure()
+        } catch (t: Throwable) {
+            withContext(NonCancellable) {
+                encoder.release()
+            }
+            throw t
+        }
+        return encoder
+    }
+
+    /**
+     * Registers an input surface the video encoder has created to the pipeline, disabled. Called
+     * with [mutex].
+     *
+     * It does nothing if [encoder] is not the current video encoder anymore, or if [surface] is
+     * not its current input surface anymore.
+     *
+     * @param surface the input surface
+     * @param resolution the resolution of the encoder, rotated to the target rotation
+     */
+    private suspend fun registerVideoSurface(
+        surface: Surface,
+        resolution: Size
+    ) {
+        val descriptor = SurfaceDescriptor(
+            surface,
+            resolution,
+            targetRotation,
+            isEncoderInputSurface = true
+        )
+        connection.video?.addSurface(descriptor)
+        this@EncodingPipelineOutput.surface = descriptor
+    }
+
+    /**
+     * Unregisters the video encoder input surface from the pipeline.
+     *
+     * It returns once the pipeline will never draw into it again: the encoder can then be reset or
+     * released.
+     */
+    private suspend fun unregisterVideoSurface() {
+        val descriptor = surface ?: return
+        surface = null
+        try {
+            connection.video?.removeSurface(descriptor.surface)
+        } catch (t: Throwable) {
+            Logger.w(TAG, "Can't remove video surface: ${t.message}")
         }
     }
 
@@ -570,15 +609,29 @@ internal class EncodingPipelineOutput(
             is MediaCodecEncoder.SurfaceInput -> {
                 videoEncoder.input.listener =
                     object : IEncoderInternal.ISurfaceInput.OnSurfaceUpdateListener {
+                        /**
+                         * Called when the encoder is configured or reset, with [mutex] held, or
+                         * when it resets itself after an error.
+                         *
+                         * Started undispatched, the registration waits for [mutex] right away, so
+                         * it runs before any later start or stop.
+                         */
                         override fun onSurfaceUpdated(surface: Surface) {
-                            _surfaceFlow.tryEmit(
-                                SurfaceDescriptor(
-                                    surface,
-                                    videoConfig.resolution,
-                                    targetRotation,
-                                    true
-                                )
-                            )
+                            coroutineScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                try {
+                                    mutex.withLock {
+                                        if (!isReleaseRequested.get()) {
+                                            unregisterVideoSurface()
+                                            registerVideoSurface(
+                                                surface,
+                                                videoConfig.resolution
+                                            )
+                                        }
+                                    }
+                                } catch (t: Throwable) {
+                                    Logger.w(TAG, "Can't register video surface: ${t.message}")
+                                }
+                            }
                         }
                     }
             }
@@ -600,14 +653,18 @@ internal class EncodingPipelineOutput(
 
             withContext(NonCancellable) {
                 _videoCodecConfigFlow.emit(null)
-                _videoSourceConfigFlow.emit(null)
+                try {
+                    connection.video?.setSourceConfig(null)
+                } catch (t: Throwable) {
+                    Logger.w(TAG, "Can't remove video source config: ${t.message}")
+                }
+                unregisterVideoSurface()
                 try {
                     videoEncoderInternal?.release()
                 } catch (t: Throwable) {
                     Logger.w(TAG, "Can't release video encoder: ${t.message}")
                 }
                 videoEncoderInternal = null
-                _surfaceFlow.emit(null)
             }
         }
     }
@@ -656,7 +713,7 @@ internal class EncodingPipelineOutput(
      * @see [stopStream]
      */
     private suspend fun startStreamUnsafe() {
-        if (isStreaming) {
+        if (_isStreamingFlow.value) {
             Logger.i(TAG, "Stream is already running")
             return
         }
@@ -670,8 +727,6 @@ internal class EncodingPipelineOutput(
         }
 
         try {
-            _isStreamingFlow.emit(true)
-
             val streams = mutableListOf<CodecConfig>()
             val orientedVideoConfig = videoCodecConfig?.let {
                 /**
@@ -693,7 +748,21 @@ internal class EncodingPipelineOutput(
             }
             audioCodecConfig?.let { audioStreamId = streamsIdMap[it] }
 
-            streamEventListener?.onStartStream()
+            /**
+             * Starts consuming audio and video: it starts the pipeline inputs if needed. It throws
+             * if the pipeline can't feed this output (no source, incompatible configuration).
+             * Audio frames received before the encoder is started are dropped.
+             */
+            if (withAudio) {
+                when (val audio = requireNotNull(connection.audio)) {
+                    is ISyncAudioPipelineConsumer -> audio.start(this)
+                    is IAsyncAudioPipelineConsumer -> audio.start()
+                    else -> throw UnsupportedOperationException("Unknown audio consumer: $audio")
+                }
+            }
+            if (withVideo) {
+                requireNotNull(connection.video).start()
+            }
 
             /**
              * Encoders and endpoint start in parallel to start the stream faster. The endpoint
@@ -715,6 +784,17 @@ internal class EncodingPipelineOutput(
             } catch (t: Throwable) {
                 Logger.w(TAG, "Failed to request a key frame: ${t.message}")
             }
+
+            /**
+             * Draws into the encoder surface only now that the encoder is running: no frame is
+             * queued into a codec that is not started.
+             */
+            if (withVideo) {
+                val surface = requireNotNull(surface) { "Video surface is not registered" }
+                requireNotNull(connection.video).setSurfaceEnabled(surface.surface, true)
+            }
+
+            _isStreamingFlow.emit(true)
         } catch (t: Throwable) {
             withContext(NonCancellable) {
                 stopStreamUnsafe()
@@ -788,29 +868,64 @@ internal class EncodingPipelineOutput(
      * @see [stopStream]
      */
     private suspend fun stopStreamUnsafe() {
-        if (!isStreaming) {
+        if (!_isStreamingFlow.value) {
             Logger.i(TAG, "Stream is already stopped")
             return
         }
 
-        try {
-            streamEventListener?.onStopStream()
-        } catch (t: Throwable) {
-            Logger.w(TAG, "Can't stop stream: ${t.message}")
+        _isStreamingFlow.emit(false)
+
+        /**
+         * Stops drawing into the encoder surface before the encoder is flushed. It returns once
+         * the pipeline has finished any draw into it: a draw blocked on a slow encoder completes
+         * because the encoder is still running.
+         */
+        surface?.let {
+            try {
+                connection.video?.setSurfaceEnabled(it.surface, false)
+            } catch (t: Throwable) {
+                Logger.w(TAG, "Can't disable video surface: ${t.message}")
+            }
+        }
+
+        // Stops consuming audio and video: it stops the pipeline inputs if they are not needed
+        if (withAudio) {
+            try {
+                connection.audio?.stop()
+            } catch (t: Throwable) {
+                Logger.w(TAG, "Can't stop consuming audio: ${t.message}")
+            }
+        }
+        if (withVideo) {
+            try {
+                connection.video?.stop()
+            } catch (t: Throwable) {
+                Logger.w(TAG, "Can't stop consuming video: ${t.message}")
+            }
         }
 
         stopStreamElements()
-
-        _isStreamingFlow.emit(false)
     }
 
+    /**
+     * Resets the video encoder for the next stream.
+     *
+     * The encoder input surface is unregistered before the reset. The encoder listener registers
+     * the new one (see [buildVideoEncoder]).
+     */
     private suspend fun resetVideoEncoder() {
-        _surfaceFlow.emit(null)
+        unregisterVideoSurface()
 
-        pendingTargetRotation?.let {
-            setTargetRotationInternal(it)
-        } ?: videoEncoderInternal?.reset()
+        val rotation = pendingTargetRotation
         pendingTargetRotation = null
+        if ((rotation != null) && shouldUpdateRotation(rotation)) {
+            // Rebuilds the encoder and registers its surface
+            updateVideoEncoderForTransformation()
+            return
+        }
+
+        // The encoder creates a new input surface: its listener registers it
+        videoEncoderInternal?.reset()
     }
 
     /**
@@ -881,6 +996,18 @@ internal class EncodingPipelineOutput(
     private suspend fun releaseUnsafe() = withContext(NonCancellable) {
         _isStreamingFlow.emit(false)
 
+        /**
+         * Disconnects from the pipeline first: it removes the encoder surface (and waits for the
+         * pipeline to stop drawing into it), stops consuming audio and video, and unregisters this
+         * output. The encoders can then be released safely.
+         */
+        try {
+            connection.close()
+        } catch (t: Throwable) {
+            Logger.w(TAG, "Can't close the pipeline connection: ${t.message}")
+        }
+        surface = null
+
         // Encoders
         try {
             audioEncoderInternal?.release()
@@ -896,7 +1023,6 @@ internal class EncodingPipelineOutput(
         } catch (t: Throwable) {
             Logger.w(TAG, "Can't release video encoder: ${t.message}")
         } finally {
-            _surfaceFlow.tryEmit(null)
             videoEncoderInternal = null
             videoEncoderListener.outputChannel.cancel()
         }
@@ -992,5 +1118,35 @@ internal class EncodingPipelineOutput(
             4 // This is an arbitrary value. It depends on the encoder, but 4 is a reasonable value based on real-world implementations.
         private const val VIDEO_ENCODER_CHANNEL_SIZE =
             4 // This is an arbitrary value. It depends on the encoder, but 4 is a reasonable value based on real-world implementations.
+    }
+}
+
+/**
+ * Creates an encoding output connected to the pipeline.
+ *
+ * Releasing the output removes it from the pipeline.
+ *
+ * @param withAudio whether the output has audio. If the [StreamerPipeline] does not have audio, it will be ignored.
+ * @param withVideo whether the output has video. If the [StreamerPipeline] does not have video, it will be ignored.
+ * @param endpointFactory the endpoint factory of the output
+ * @param targetRotation the target rotation of the output in [Surface] rotation ([Surface.ROTATION_0], ...), or `null` for the current display rotation
+ *
+ * @return the output created
+ */
+@InternalStreamPackApi
+fun StreamerPipeline.createEncodingOutput(
+    withAudio: Boolean = this.withAudio,
+    withVideo: Boolean = this.withVideo,
+    endpointFactory: IEndpoint.Factory = DynamicEndpointFactory(),
+    @RotationValue targetRotation: Int? = null
+): IConfigurableAudioVideoEncodingPipelineOutput {
+    return createOutput(withAudio, withVideo) { connection, context, dispatcherProvider ->
+        EncodingPipelineOutput(
+            context,
+            connection,
+            endpointFactory,
+            targetRotation ?: context.displayRotation,
+            dispatcherProvider
+        )
     }
 }

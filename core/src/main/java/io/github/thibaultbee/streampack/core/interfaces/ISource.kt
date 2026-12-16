@@ -15,10 +15,8 @@
  */
 package io.github.thibaultbee.streampack.core.interfaces
 
-import android.view.Surface
 import io.github.thibaultbee.streampack.core.elements.sources.audio.IAudioSource
 import io.github.thibaultbee.streampack.core.elements.sources.video.IVideoSource
-import io.github.thibaultbee.streampack.core.elements.utils.RotationValue
 import io.github.thibaultbee.streampack.core.pipelines.inputs.IAudioInput
 import io.github.thibaultbee.streampack.core.pipelines.inputs.IVideoInput
 
@@ -39,15 +37,6 @@ interface IWithAudioSource {
     suspend fun setAudioSource(audioSourceFactory: IAudioSource.Factory) {
         audioInput.setSource(audioSourceFactory)
     }
-}
-
-interface IWithVideoRotation {
-    /**
-     * Sets the target rotation.
-     *
-     * @param rotation the target rotation in [Surface] rotation ([Surface.ROTATION_0], ...)
-     */
-    suspend fun setTargetRotation(@RotationValue rotation: Int)
 }
 
 /**

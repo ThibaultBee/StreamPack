@@ -34,22 +34,19 @@ import io.github.thibaultbee.streampack.core.pipelines.StreamerPipeline
 import io.github.thibaultbee.streampack.core.pipelines.AudioInputMode
 import io.github.thibaultbee.streampack.core.pipelines.inputs.IAudioInput
 import io.github.thibaultbee.streampack.core.pipelines.inputs.IVideoInput
-import io.github.thibaultbee.streampack.core.pipelines.outputs.encoding.EncodingPipelineOutput
 import io.github.thibaultbee.streampack.core.pipelines.outputs.encoding.IConfigurableAudioVideoEncodingPipelineOutput
-import io.github.thibaultbee.streampack.core.pipelines.outputs.encoding.IEncodingPipelineOutputInternal
+import io.github.thibaultbee.streampack.core.pipelines.outputs.encoding.createEncodingOutput
 import io.github.thibaultbee.streampack.core.pipelines.utils.MultiThrowable
 import io.github.thibaultbee.streampack.core.streamers.infos.IConfigurationInfo
 import io.github.thibaultbee.streampack.core.streamers.single.VideoConfig
 import io.github.thibaultbee.streampack.core.utils.InternalStreamPackApi
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combineTransform
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.launch
 
 
 /**
@@ -88,40 +85,32 @@ internal class DualStreamerImpl(
         dispatcherProvider
     )
 
-    private val firstPipelineOutput: IEncodingPipelineOutputInternal =
-        EncodingPipelineOutput(
-            context,
+    private val firstPipelineOutput: IConfigurableAudioVideoEncodingPipelineOutput =
+        pipeline.createEncodingOutput(
             withAudio,
             withVideo,
             firstEndpointFactory,
-            defaultRotation,
-            dispatcherProvider
+            defaultRotation
         )
 
     /**
      * First output of the streamer.
      */
-    override val first = firstPipelineOutput as IConfigurableAudioVideoEncodingPipelineOutput
+    override val first = firstPipelineOutput
 
-    private val secondPipelineOutput: IEncodingPipelineOutputInternal =
-        EncodingPipelineOutput(
-            context,
+    private val secondPipelineOutput: IConfigurableAudioVideoEncodingPipelineOutput =
+        pipeline.createEncodingOutput(
             withAudio,
             withVideo,
             secondEndpointFactory,
-            defaultRotation,
-            dispatcherProvider
+            defaultRotation
         )
 
     /**
      * Second output of the streamer.
      */
-    override val second = secondPipelineOutput as IConfigurableAudioVideoEncodingPipelineOutput
+    override val second = secondPipelineOutput
 
-    private val initJob: Job = coroutineScope.launch {
-        pipeline.addOutput(firstPipelineOutput)
-        pipeline.addOutput(secondPipelineOutput)
-    }
 
     override val throwableFlow: StateFlow<Throwable?> = merge(
         pipeline.throwableFlow,
@@ -156,7 +145,6 @@ internal class DualStreamerImpl(
      * Same as calling [first.close] and [second.close].
      */
     override suspend fun close() {
-        initJob.join()
         firstPipelineOutput.close()
         secondPipelineOutput.close()
     }
@@ -175,8 +163,9 @@ internal class DualStreamerImpl(
      * @param rotation the target rotation in [Surface] rotation ([Surface.ROTATION_0], ...)
      */
     override suspend fun setTargetRotation(@RotationValue rotation: Int) {
-        initJob.join()
-        pipeline.setTargetRotation(rotation)
+        require(pipeline.withVideo) { "Do not need to set video rotation as it is an audio only streamer" }
+        firstPipelineOutput.setTargetRotation(rotation)
+        secondPipelineOutput.setTargetRotation(rotation)
     }
 
     /**
@@ -188,7 +177,6 @@ internal class DualStreamerImpl(
      */
     @RequiresPermission(Manifest.permission.RECORD_AUDIO)
     override suspend fun setAudioConfig(audioConfig: DualStreamerAudioConfig) {
-        initJob.join()
         val throwables = mutableListOf<Throwable>()
 
         val firstAudioCodecConfig = firstPipelineOutput.audioCodecConfigFlow.value
@@ -234,7 +222,6 @@ internal class DualStreamerImpl(
      * @param videoConfig the video configuration to set
      */
     override suspend fun setVideoConfig(videoConfig: DualStreamerVideoConfig) {
-        initJob.join()
         val throwables = mutableListOf<Throwable>()
 
         val firstVideoCodecConfig = firstPipelineOutput.videoCodecConfigFlow.value
@@ -289,24 +276,20 @@ internal class DualStreamerImpl(
     suspend fun setConfig(
         audioConfig: DualStreamerAudioConfig, videoConfig: DualStreamerVideoConfig
     ) {
-        initJob.join()
         setAudioConfig(audioConfig)
         setVideoConfig(videoConfig)
     }
 
 
     override suspend fun startStream() {
-        initJob.join()
         pipeline.startStream()
     }
 
     override suspend fun stopStream() {
-        initJob.join()
         pipeline.stopStream()
     }
 
     override suspend fun release() {
-        initJob.join()
         pipeline.release()
         coroutineScope.cancel()
     }

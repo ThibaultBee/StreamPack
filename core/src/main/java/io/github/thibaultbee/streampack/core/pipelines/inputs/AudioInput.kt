@@ -34,7 +34,6 @@ import io.github.thibaultbee.streampack.core.elements.utils.pool.RawFramePool
 import io.github.thibaultbee.streampack.core.logger.Logger
 import io.github.thibaultbee.streampack.core.pipelines.DispatcherProvider.Companion.THREAD_NAME_AUDIO_PREPROCESSING
 import io.github.thibaultbee.streampack.core.pipelines.IAudioDispatcherProvider
-import io.github.thibaultbee.streampack.core.pipelines.inputs.AudioInput.PushConfig
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -167,15 +166,19 @@ internal class AudioInput(
      */
     private val processorInternal = AudioFrameProcessor(bufferPool, dispatcherProvider.default)
     override val processor: IAudioFrameProcessor = processorInternal
-    private val port = if (config is PushConfig) {
-        val wrappedConfig = PushConfig { frame ->
-            if (_isStreamingFlow.value) {
-                config.onFrame(frame)
-            } else {
-                frame.close()
-            }
-        }
-        PushAudioPort(processorInternal, wrappedConfig, bufferPool, dispatcherProvider)
+    private val port = if (config is Config.Push) {
+        PushAudioPort(
+            processorInternal,
+            { frame ->
+                if (_isStreamingFlow.value) {
+                    config.onFrame(frame)
+                } else {
+                    frame.close()
+                }
+            },
+            bufferPool,
+            dispatcherProvider
+        )
     } else {
         CallbackAudioPort(processorInternal) // No threading needed, called from encoder thread
     }
@@ -209,7 +212,7 @@ internal class AudioInput(
                 if (isReleaseRequested.get()) {
                     throw IllegalStateException("Input is released")
                 }
-                
+
                 val previousAudioSource = sourceInternalFlow.value
                 val isStreaming = previousAudioSource?.isStreamingFlow?.value ?: false
 
@@ -493,12 +496,14 @@ internal class AudioInput(
         private const val TAG = "AudioInput"
     }
 
-    internal sealed class Config
+    internal sealed class Config {
+        /**
+         * @param onFrame receives each frame
+         */
+        internal data class Push(val onFrame: suspend (RawFrame) -> Unit) : Config()
 
-    internal class PushConfig(val onFrame: suspend (RawFrame) -> Unit) :
-        Config()
-
-    internal class CallbackConfig : Config()
+        internal object Callback : Config()
+    }
 }
 
 private sealed interface IAudioPort : Streamable, Releasable {
@@ -508,7 +513,7 @@ private sealed interface IAudioPort : Streamable, Releasable {
 
 private class PushAudioPort(
     audioFrameProcessor: AudioFrameProcessor,
-    config: PushConfig,
+    onFrame: suspend (RawFrame) -> Unit,
     bufferPool: ByteBufferPool,
     dispatcherProvider: IAudioDispatcherProvider
 ) : IAudioPort {
@@ -518,7 +523,7 @@ private class PushAudioPort(
     )
     private val audioPullPush = RawFramePullPush(
         audioFrameProcessor,
-        config.onFrame,
+        onFrame,
         bufferPool,
         processDispatcher
     )

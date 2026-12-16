@@ -36,21 +36,19 @@ import io.github.thibaultbee.streampack.core.pipelines.IDispatcherProvider
 import io.github.thibaultbee.streampack.core.pipelines.StreamerPipeline
 import io.github.thibaultbee.streampack.core.pipelines.inputs.IAudioInput
 import io.github.thibaultbee.streampack.core.pipelines.inputs.IVideoInput
-import io.github.thibaultbee.streampack.core.pipelines.outputs.encoding.EncodingPipelineOutput
-import io.github.thibaultbee.streampack.core.pipelines.outputs.encoding.IEncodingPipelineOutputInternal
+import io.github.thibaultbee.streampack.core.pipelines.outputs.encoding.IConfigurableAudioVideoEncodingPipelineOutput
+import io.github.thibaultbee.streampack.core.pipelines.outputs.encoding.createEncodingOutput
 import io.github.thibaultbee.streampack.core.regulator.controllers.IBitrateRegulatorController
 import io.github.thibaultbee.streampack.core.streamers.infos.CameraStreamerConfigurationInfo
 import io.github.thibaultbee.streampack.core.streamers.infos.IConfigurationInfo
 import io.github.thibaultbee.streampack.core.streamers.infos.StreamerConfigurationInfo
 import io.github.thibaultbee.streampack.core.utils.InternalStreamPackApi
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.launch
 
 /**
  * A [ISingleStreamer] implementation for audio and video.
@@ -84,19 +82,13 @@ internal class SingleStreamerImpl(
         surfaceProcessorFactory,
         dispatcherProvider
     )
-    private val pipelineOutput: IEncodingPipelineOutputInternal =
-        EncodingPipelineOutput(
-            context,
+    private val pipelineOutput: IConfigurableAudioVideoEncodingPipelineOutput =
+        pipeline.createEncodingOutput(
             withAudio,
             withVideo,
             endpointFactory,
-            defaultRotation,
-            dispatcherProvider
+            defaultRotation
         )
-
-    private val initJob: Job = coroutineScope.launch {
-        pipeline.addOutput(pipelineOutput)
-    }
 
     override val throwableFlow: StateFlow<Throwable?> =
         merge(pipeline.throwableFlow, pipelineOutput.throwableFlow).stateIn(
@@ -122,7 +114,6 @@ internal class SingleStreamerImpl(
         get() = pipelineOutput.audioEncoder
 
     override suspend fun setAudioSource(audioSourceFactory: IAudioSource.Factory) {
-        initJob.join()
         pipeline.setAudioSource(audioSourceFactory)
     }
 
@@ -147,8 +138,8 @@ internal class SingleStreamerImpl(
      * @param rotation the target rotation in [Surface] rotation ([Surface.ROTATION_0], ...)
      */
     override suspend fun setTargetRotation(@RotationValue rotation: Int) {
-        initJob.join()
-        pipeline.setTargetRotation(rotation)
+        require(pipeline.withVideo) { "Do not need to set video rotation as it is an audio only streamer" }
+        pipelineOutput.setTargetRotation(rotation)
     }
 
     /**
@@ -205,7 +196,6 @@ internal class SingleStreamerImpl(
      */
     @RequiresPermission(Manifest.permission.RECORD_AUDIO)
     override suspend fun setAudioConfig(audioConfig: AudioConfig) {
-        initJob.join()
         pipelineOutput.setAudioCodecConfig(audioConfig)
     }
 
@@ -229,7 +219,6 @@ internal class SingleStreamerImpl(
      * @throws [Throwable] if configuration can not be applied.
      */
     override suspend fun setVideoConfig(videoConfig: VideoConfig) {
-        initJob.join()
         pipelineOutput.setVideoCodecConfig(videoConfig)
     }
 
@@ -239,7 +228,6 @@ internal class SingleStreamerImpl(
      * @param descriptor Media descriptor to open
      */
     override suspend fun open(descriptor: MediaDescriptor) {
-        initJob.join()
         pipelineOutput.open(descriptor)
     }
 
@@ -247,7 +235,6 @@ internal class SingleStreamerImpl(
      * Closes the streamer endpoint.
      */
     override suspend fun close() {
-        initJob.join()
         pipelineOutput.close()
     }
 
@@ -260,12 +247,10 @@ internal class SingleStreamerImpl(
      * @see [stopStream]
      */
     override suspend fun startStream() {
-        initJob.join()
         pipelineOutput.startStream()
     }
 
     override suspend fun startStream(descriptor: MediaDescriptor) {
-        initJob.join()
         pipelineOutput.startStream(descriptor)
     }
 
@@ -278,7 +263,6 @@ internal class SingleStreamerImpl(
      * @see [startStream]
      */
     override suspend fun stopStream() {
-        initJob.join()
         pipeline.stopStream()
     }
 
@@ -286,7 +270,6 @@ internal class SingleStreamerImpl(
      * Releases the streamer.
      */
     override suspend fun release() {
-        initJob.join()
         pipeline.release()
         coroutineScope.cancel()
     }

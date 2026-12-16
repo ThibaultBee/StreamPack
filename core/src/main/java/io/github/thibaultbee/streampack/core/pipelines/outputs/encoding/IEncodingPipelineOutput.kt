@@ -21,12 +21,8 @@ import io.github.thibaultbee.streampack.core.elements.encoders.VideoCodecConfig
 import io.github.thibaultbee.streampack.core.elements.endpoints.IEndpoint
 import io.github.thibaultbee.streampack.core.interfaces.IOpenableStreamer
 import io.github.thibaultbee.streampack.core.interfaces.IWithVideoRotation
-import io.github.thibaultbee.streampack.core.pipelines.outputs.IConfigurableAudioPipelineOutput
-import io.github.thibaultbee.streampack.core.pipelines.outputs.IConfigurableAudioPipelineOutputInternal
-import io.github.thibaultbee.streampack.core.pipelines.outputs.IConfigurableVideoPipelineOutput
-import io.github.thibaultbee.streampack.core.pipelines.outputs.IConfigurableVideoPipelineOutputInternal
-import io.github.thibaultbee.streampack.core.pipelines.outputs.IPipelineEventOutputInternal
 import io.github.thibaultbee.streampack.core.pipelines.outputs.IPipelineOutput
+import io.github.thibaultbee.streampack.core.pipelines.outputs.IPipelineOutputInternal
 import io.github.thibaultbee.streampack.core.regulator.controllers.IBitrateRegulatorController
 import kotlinx.coroutines.flow.StateFlow
 import io.github.thibaultbee.streampack.core.utils.InternalStreamPackApi
@@ -49,8 +45,7 @@ interface IEncodingPipelineOutput : IPipelineOutput, IOpenableStreamer {
 /**
  * A configurable audio output component for a pipeline.
  */
-interface IConfigurableAudioEncodingPipelineOutput : IEncodingPipelineOutput,
-    IConfigurableAudioPipelineOutput {
+interface IConfigurableAudioEncodingPipelineOutput : IEncodingPipelineOutput {
     /**
      * The audio configuration flow.
      */
@@ -82,7 +77,7 @@ interface IConfigurableAudioEncodingPipelineOutput : IEncodingPipelineOutput,
  * A configurable video output component for a pipeline.
  */
 interface IConfigurableVideoEncodingPipelineOutput : IEncodingPipelineOutput,
-    IConfigurableVideoPipelineOutput, IWithVideoRotation {
+    IWithVideoRotation {
     /**
      * The video configuration flow.
      */
@@ -115,9 +110,7 @@ interface IConfigurableAudioVideoEncodingPipelineOutput :
 
 @InternalStreamPackApi
 internal interface IEncodingPipelineOutputInternal : IConfigurableAudioVideoEncodingPipelineOutput,
-    IConfigurableAudioPipelineOutputInternal,
-    IConfigurableVideoPipelineOutputInternal,
-    IPipelineEventOutputInternal
+    IPipelineOutputInternal
 
 /**
  * Adds a bitrate regulator controller to the streamer.

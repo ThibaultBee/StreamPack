@@ -273,6 +273,18 @@ private class DefaultSurfaceProcessor(
         surfaceOutputs.clear()
     }
 
+    override suspend fun setOutputSurfaceEnabled(surface: Surface, isEnabled: Boolean) {
+        runOnGlIfNotReleased {
+            val surfaceOutput = surfaceOutputs.filterIsInstance<SurfaceOutput>()
+                .firstOrNull { it.targetSurface == surface }
+            if (surfaceOutput != null) {
+                surfaceOutput.isEnabled = isEnabled
+            } else {
+                Logger.w(TAG, "Surface not found")
+            }
+        }
+    }
+
     override suspend fun removeAllOutputSurfaces() {
         runOnGlIfNotReleased {
             removeAllOutputSurfacesInternal()
@@ -362,7 +374,7 @@ private class DefaultSurfaceProcessor(
         surfaceOutputs.filterIsInstance<SurfaceOutput>().forEach {
             try {
                 it.updateTransformMatrix(surfaceOutputMatrix, textureMatrix)
-                if (it.isStreaming()) {
+                if (it.isEnabled) {
                     renderer.render(
                         timeConverter.convertToUptimeNs(
                             surfaceTexture.timestamp

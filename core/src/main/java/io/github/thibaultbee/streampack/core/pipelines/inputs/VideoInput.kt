@@ -109,7 +109,7 @@ internal class VideoInput(
     private val surfaceProcessorFactory: ISurfaceProcessor.Factory,
     private val dispatcherProvider: IVideoDispatcherProvider,
     dynamicRangeProfileHint: DynamicRangeProfile = DynamicRangeProfile.sdr,
-    private val onUpdateOutputSurface: suspend () -> List<Triple<SurfaceDescriptor, Boolean, () -> Boolean>>
+    private val onUpdateOutputSurface: suspend () -> List<VideoOutputSurface>
 ) : IVideoInput {
     private val coroutineScope = CoroutineScope(dispatcherProvider.default)
     private var isStreamingJob = ConflatedJob()
@@ -462,35 +462,32 @@ internal class VideoInput(
      *
      * @param infoProvider the source info provider
      * @param videoSourceConfig the source configuration
-     * @param surfaceDescriptor the encoder surface
-     * @param isMirroringRequired whether mirroring is required
-     * @param isStreaming a lambda to check if the surface is streaming
+     * @param outputSurface the output surface to draw into
      */
     private fun buildSurfaceOutput(
         infoProvider: ISourceInfoProvider,
         videoSourceConfig: VideoSourceConfig,
-        surfaceDescriptor: SurfaceDescriptor,
-        isMirroringRequired: Boolean,
-        isStreaming: () -> Boolean
+        outputSurface: VideoOutputSurface
     ): ISurfaceOutput {
-        val infoProvider = infoProvider
         val sourceResolution = infoProvider.getSurfaceSize(
             videoSourceConfig.resolution // build surface output is only called after config is set
         )
         return SurfaceOutput(
-            surfaceDescriptor,
-            isStreaming,
+            outputSurface.descriptor,
+            outputSurface.isEnabled,
             sourceResolution,
-            isMirroringRequired,
+            outputSurface.isMirroringRequired,
             infoProvider
         )
     }
 
-    internal suspend fun addOutputSurface(
-        surfaceDescriptor: SurfaceDescriptor,
-        isMirroringRequired: Boolean,
-        isStreaming: () -> Boolean
-    ) {
+    /**
+     * Adds an output surface to the processor.
+     *
+     * If the source configuration or the source info provider is not set yet, the surface is not
+     * added now: it will be added from [onUpdateOutputSurface] once they are set.
+     */
+    internal suspend fun addOutputSurface(outputSurface: VideoOutputSurface) {
         if (isReleaseRequested.get()) {
             throw IllegalStateException("Input is released")
         }
@@ -509,13 +506,7 @@ internal class VideoInput(
                 return
             }
             addOutputSurfaceUnsafe(
-                buildSurfaceOutput(
-                    infoProvider,
-                    sourceConfig,
-                    surfaceDescriptor = surfaceDescriptor,
-                    isMirroringRequired = isMirroringRequired,
-                    isStreaming = isStreaming
-                )
+                buildSurfaceOutput(infoProvider, sourceConfig, outputSurface)
             )
         }
     }
@@ -545,15 +536,9 @@ internal class VideoInput(
         }
 
         val surfaces = onUpdateOutputSurface()
-        surfaces.forEach { (surfaceDescriptor, isMirroringRequired, isStreaming) ->
+        surfaces.forEach { outputSurface ->
             addOutputSurfaceUnsafe(
-                buildSurfaceOutput(
-                    infoProvider,
-                    videoSourceConfig,
-                    surfaceDescriptor,
-                    isMirroringRequired,
-                    isStreaming
-                ),
+                buildSurfaceOutput(infoProvider, videoSourceConfig, outputSurface),
                 surfaceProcessor
             )
         }
@@ -583,8 +568,43 @@ internal class VideoInput(
         }
     }
 
-    internal suspend fun removeOutputSurface(output: Surface) {
-        processor.removeOutputSurface(output)
+    /**
+     * Removes an output surface.
+     *
+     * Returns once the processor will never draw into [surface] again.
+     */
+    internal suspend fun removeOutputSurface(surface: Surface) {
+        if (isReleaseRequested.get()) {
+            Logger.w(TAG, "removeOutputSurface: input is released")
+            return
+        }
+        sourceMutex.withLock {
+            if (isReleaseRequested.get()) {
+                Logger.w(TAG, "removeOutputSurface: input is released")
+                return
+            }
+            processor.removeOutputSurface(surface)
+        }
+    }
+
+    /**
+     * Enables or disables drawing into an output surface.
+     *
+     * Returns once the processor has applied it: when [isEnabled] is `false`, no draw into
+     * [surface] is in progress and none will start.
+     */
+    internal suspend fun setOutputSurfaceEnabled(surface: Surface, isEnabled: Boolean) {
+        if (isReleaseRequested.get()) {
+            Logger.w(TAG, "setOutputSurfaceEnabled: input is released")
+            return
+        }
+        sourceMutex.withLock {
+            if (isReleaseRequested.get()) {
+                Logger.w(TAG, "setOutputSurfaceEnabled: input is released")
+                return
+            }
+            processor.setOutputSurfaceEnabled(surface, isEnabled)
+        }
     }
 
     private suspend fun startStreamUnsafe() {
@@ -729,3 +749,16 @@ internal class VideoInput(
         private const val TAG = "VideoInput"
     }
 }
+
+/**
+ * An output surface of the [VideoInput].
+ *
+ * @param descriptor the surface and its properties
+ * @param isMirroringRequired whether the frames must be mirrored
+ * @param isEnabled whether frames are drawn into the surface
+ */
+internal data class VideoOutputSurface(
+    val descriptor: SurfaceDescriptor,
+    val isMirroringRequired: Boolean,
+    val isEnabled: Boolean
+)

@@ -16,52 +16,24 @@
 package io.github.thibaultbee.streampack.core.pipelines
 
 import android.content.Context
-import io.github.thibaultbee.streampack.core.elements.data.RawFrame
-import io.github.thibaultbee.streampack.core.elements.data.copy
-import io.github.thibaultbee.streampack.core.elements.endpoints.DynamicEndpointFactory
-import io.github.thibaultbee.streampack.core.elements.endpoints.IEndpoint
 import io.github.thibaultbee.streampack.core.elements.processing.video.DefaultSurfaceProcessorFactory
 import io.github.thibaultbee.streampack.core.elements.processing.video.ISurfaceProcessor
-import io.github.thibaultbee.streampack.core.elements.sources.audio.AudioSourceConfig
-import io.github.thibaultbee.streampack.core.elements.sources.video.VideoSourceConfig
-import io.github.thibaultbee.streampack.core.elements.utils.RotationValue
-import io.github.thibaultbee.streampack.core.elements.utils.extensions.displayRotation
-import io.github.thibaultbee.streampack.core.elements.utils.extensions.isCompatibleWith
-import io.github.thibaultbee.streampack.core.elements.utils.extensions.runningHistoryNotNull
 import io.github.thibaultbee.streampack.core.interfaces.IStreamer
 import io.github.thibaultbee.streampack.core.interfaces.IWithAudioSource
-import io.github.thibaultbee.streampack.core.interfaces.IWithVideoRotation
 import io.github.thibaultbee.streampack.core.interfaces.IWithVideoSource
 import io.github.thibaultbee.streampack.core.logger.Logger
-import io.github.thibaultbee.streampack.core.pipelines.inputs.AudioInput
 import io.github.thibaultbee.streampack.core.pipelines.inputs.IAudioInput
 import io.github.thibaultbee.streampack.core.pipelines.inputs.IVideoInput
-import io.github.thibaultbee.streampack.core.pipelines.inputs.VideoInput
-import io.github.thibaultbee.streampack.core.pipelines.outputs.IAudioCallbackPipelineOutputInternal
-import io.github.thibaultbee.streampack.core.pipelines.outputs.IAudioPipelineOutputInternal
-import io.github.thibaultbee.streampack.core.pipelines.outputs.IAudioSyncPipelineOutputInternal
-import io.github.thibaultbee.streampack.core.pipelines.outputs.IConfigurableAudioPipelineOutput
-import io.github.thibaultbee.streampack.core.pipelines.outputs.IConfigurableAudioPipelineOutputInternal
-import io.github.thibaultbee.streampack.core.pipelines.outputs.IConfigurableVideoPipelineOutput
-import io.github.thibaultbee.streampack.core.pipelines.outputs.IConfigurableVideoPipelineOutputInternal
-import io.github.thibaultbee.streampack.core.pipelines.outputs.IPipelineEventOutputInternal
+import io.github.thibaultbee.streampack.core.pipelines.outputs.IPipelineConnection
 import io.github.thibaultbee.streampack.core.pipelines.outputs.IPipelineOutput
-import io.github.thibaultbee.streampack.core.pipelines.outputs.IVideoCallbackPipelineOutputInternal
-import io.github.thibaultbee.streampack.core.pipelines.outputs.IVideoPipelineOutputInternal
-import io.github.thibaultbee.streampack.core.pipelines.outputs.IVideoSurfacePipelineOutputInternal
-import io.github.thibaultbee.streampack.core.pipelines.outputs.SurfaceDescriptor
-import io.github.thibaultbee.streampack.core.pipelines.outputs.encoding.EncodingPipelineOutput
-import io.github.thibaultbee.streampack.core.pipelines.outputs.encoding.IConfigurableAudioVideoEncodingPipelineOutput
+import io.github.thibaultbee.streampack.core.pipelines.outputs.IPipelineOutputInternal
 import io.github.thibaultbee.streampack.core.pipelines.outputs.encoding.IEncodingPipelineOutput
 import io.github.thibaultbee.streampack.core.pipelines.outputs.isStreaming
 import io.github.thibaultbee.streampack.core.pipelines.utils.MultiThrowable
-import io.github.thibaultbee.streampack.core.pipelines.utils.SourceConfigUtils
 import io.github.thibaultbee.streampack.core.utils.InternalStreamPackApi
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -70,18 +42,23 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * The main pipeline for the streamer.
  *
+ * Outputs are created by the pipeline with [createOutput] (see also the `createEncodingOutput`
+ * extension). Each output
+ * receives an [IPipelineConnection] that it uses to consume audio and video. An input runs while
+ * at least one output consumes it.
+ *
+ * Locking rule: the pipeline never holds a lock while it calls an output.
+ *
  * @param context the application context
  * @param withAudio whether the streamer has audio. It will create necessary audio components.
  * @param withVideo whether the streamer has video. It will create necessary video components.
- * @param audioInputMode the audio output mode. It can be [AudioInputMode.PUSH] or [AudioInputMode.CALLBACK]. Only use [AudioInputMode.CALLBACK] when you have a single output and its implements [IAudioCallbackPipelineOutputInternal]. By default, it is [AudioInputMode.PUSH].
+ * @param audioInputMode the audio output mode. It can be [AudioInputMode.PUSH] or [AudioInputMode.CALLBACK]. Only use [AudioInputMode.CALLBACK] when you have a single audio output that pulls audio frames (such as an encoding output). By default, it is [AudioInputMode.PUSH].
  * @param surfaceProcessorFactory the factory to create the surface processor
  * @param dispatcherProvider the coroutine dispatcher
  */
@@ -93,7 +70,7 @@ open class StreamerPipeline(
     private val audioInputMode: AudioInputMode = AudioInputMode.PUSH,
     surfaceProcessorFactory: ISurfaceProcessor.Factory = DefaultSurfaceProcessorFactory(),
     protected val dispatcherProvider: IDispatcherProvider = DispatcherProvider()
-) : IWithVideoSource, IWithVideoRotation, IWithAudioSource, IStreamer {
+) : IWithVideoSource, IWithAudioSource, IStreamer {
     private val coroutineScope = CoroutineScope(dispatcherProvider.default)
     private val isReleaseRequested = AtomicBoolean(false)
 
@@ -101,37 +78,27 @@ open class StreamerPipeline(
     override val throwableFlow = _throwableFlow.asStateFlow()
 
     // INPUTS
-    private val inputMutex = Mutex()
-    private val _audioInput = if (withAudio) {
-        when (audioInputMode) {
-            AudioInputMode.PUSH -> AudioInput(
-                context,
-                AudioInput.PushConfig(::queueAudioFrame),
-                dispatcherProvider
-            )
-
-            AudioInputMode.CALLBACK -> AudioInput(
-                context,
-                AudioInput.CallbackConfig(),
-                dispatcherProvider
-            )
-        }
+    private val audioConsumers = if (withAudio) {
+        AudioConsumers(context, audioInputMode, dispatcherProvider, ::onInputRunningChanged)
     } else {
         null
     }
     override val audioInput: IAudioInput
-        get() = requireNotNull(_audioInput) { "Audio input is not available" }
+        get() = requireNotNull(audioConsumers?.input) { "Audio input is not available" }
 
-    private val _videoInput = if (withVideo) {
-        VideoInput(context, surfaceProcessorFactory, dispatcherProvider) {
-            getOutputSurfaces()
-        }
+    private val videoConsumers = if (withVideo) {
+        VideoConsumers(
+            context,
+            surfaceProcessorFactory,
+            dispatcherProvider,
+            ::isMirroringRequired,
+            ::onInputRunningChanged
+        )
     } else {
         null
     }
-
     override val videoInput: IVideoInput
-        get() = requireNotNull(_videoInput) { "Video input is not available" }
+        get() = requireNotNull(videoConsumers?.input) { "Video input is not available" }
 
     private val _isStreamingFlow = MutableStateFlow(false)
 
@@ -142,38 +109,29 @@ open class StreamerPipeline(
      */
     override val isStreamingFlow: StateFlow<Boolean> = _isStreamingFlow.asStateFlow()
 
-    // OUTPUTS
-    private val outputMapMutex = Mutex()
-    private val outputsToJobsMap = hashMapOf<IPipelineOutput, List<Job>>()
-
     /**
-     * Sets the target rotation of all outputs.
+     * Called by the consumers when one of them has started an input, or when the last one has
+     * stopped it.
      */
-    override suspend fun setTargetRotation(
-        @RotationValue rotation: Int
-    ) {
-        if (isReleaseRequested.get()) {
-            throw IllegalStateException("Pipeline is released")
-        }
-
-        require(withVideo) { "Do not need to set video rotation as it is an audio only streamer" }
-
-        withContext(dispatcherProvider.default) {
-            val jobs = mutableListOf<Job>()
-            safeOutputCall { outputs ->
-                jobs += coroutineScope.launch {
-                    outputs.keys.filterIsInstance<IVideoSurfacePipelineOutputInternal>()
-                        .forEach { it.setTargetRotation(rotation) }
-                }
-            }
-            jobs.joinAll()
-        }
+    private fun onInputRunningChanged(isRunning: Boolean) {
+        val isAudioInputStreaming = audioConsumers?.input?.isStreamingFlow?.value == true
+        val isVideoInputStreaming = videoConsumers?.input?.isStreamingFlow?.value == true
+        _isStreamingFlow.value = isRunning || isAudioInputStreaming || isVideoInputStreaming
     }
+
+    // OUTPUTS
+    /**
+     * The connections of the outputs that are not closed. Guarded by itself.
+     */
+    private val connections = mutableListOf<PipelineConnection>()
+
+    private val outputs: List<IPipelineOutputInternal>
+        get() = synchronized(connections) { connections.map { it.output } }
 
     init {
         require(withAudio || withVideo) { "At least one of audio or video must be set" }
 
-        _videoInput?.let { input ->
+        videoConsumers?.input?.let { input ->
             coroutineScope.launch {
                 /**
                  * Skip the value replayed on subscription: only react to a change of state.
@@ -188,27 +146,20 @@ open class StreamerPipeline(
                     }
 
                     if (!isStreaming) {
-                        if (_audioInput?.isStreamingFlow?.value == true) {
+                        if (audioConsumers?.input?.isStreamingFlow?.value == true) {
                             Logger.i(TAG, "Video input is stopped: stopping video only outputs")
-                            // Only stops video only output
-                            val jobs = mutableListOf<Job>()
-                            safeOutputCall { streamingOutputs ->
-                                jobs += stopStreamOutputs(streamingOutputs.filter { !it.key.withAudio && it.key.isStreaming }
-                                    .keys)
-                            }
-                            jobs.joinAll()
+                            stopStreamOutputs(outputs.filter { !it.withAudio && it.isStreaming })
                         } else {
                             Logger.i(TAG, "Video input is stopped: stopping all outputs")
-                            // Stops all outputs
                             _isStreamingFlow.emit(false)
-                            stopStreamOutputs()
+                            stopStreamOutputs(outputs.filter { it.isStreaming })
                         }
                     }
                 }
             }
         }
 
-        _audioInput?.let { input ->
+        audioConsumers?.input?.let { input ->
             coroutineScope.launch {
                 /**
                  * Skip the value replayed on subscription: only react to a change of state.
@@ -223,89 +174,17 @@ open class StreamerPipeline(
                     }
 
                     if (!isStreaming) {
-                        if (_videoInput?.isStreamingFlow?.value == true) {
+                        if (videoConsumers?.input?.isStreamingFlow?.value == true) {
                             Logger.i(TAG, "Audio input is stopped: stopping audio only outputs")
-                            // Stops audio only output
-                            val jobs = mutableListOf<Job>()
-                            safeOutputCall { streamingOutputs ->
-                                jobs += stopStreamOutputs(streamingOutputs.filter { !it.key.withVideo && it.key.isStreaming }.keys)
-                            }
-                            jobs.joinAll()
+                            stopStreamOutputs(outputs.filter { !it.withVideo && it.isStreaming })
                         } else {
                             Logger.i(TAG, "Audio input is stopped: stopping all outputs")
-                            // Stops all outputs
                             _isStreamingFlow.emit(false)
-                            stopStreamOutputs()
+                            stopStreamOutputs(outputs.filter { it.isStreaming })
                         }
                     }
                 }
             }
-        }
-    }
-
-    private suspend fun setAudioSourceConfig(value: AudioSourceConfig) {
-        require(withAudio) { "Do not need to set audio as it is a video only streamer" }
-        val input = requireNotNull(_audioInput) { "Audio input is not set" }
-        input.setSourceConfig(value)
-    }
-
-    private suspend fun queueAudioFrame(frame: RawFrame) {
-        safeStreamingOutputCall { streamingOutputs ->
-            val audioStreamingOutput =
-                streamingOutputs.keys.filterIsInstance<IAudioSyncPipelineOutputInternal>()
-            if (audioStreamingOutput.isEmpty()) {
-                Logger.w(TAG, "No audio streaming output to process the frame")
-                frame.close()
-            } else if (audioStreamingOutput.size == 1) {
-                try {
-                    audioStreamingOutput.first().queueAudioFrame(frame)
-                } catch (t: Throwable) {
-                    Logger.e(TAG, "Error while queueing audio frame to output: $t")
-                }
-            } else {
-                audioStreamingOutput.forEachIndexed { index, output ->
-                    try {
-                        output.queueAudioFrame(
-                            if (index == audioStreamingOutput.lastIndex) {
-                                frame
-                            } else {
-                                frame.copy(
-                                    rawBuffer =
-                                        frame.rawBuffer.duplicate()
-                                )
-                            }
-                        )
-                    } catch (t: Throwable) {
-                        Logger.e(TAG, "Error while queueing audio frame to output $output: $t")
-                    }
-                }
-            }
-        }
-    }
-
-    private suspend fun setVideoSourceConfig(value: VideoSourceConfig) {
-        require(withVideo) { "Do not need to set video as it is an audio only streamer" }
-        val input = requireNotNull(_videoInput) { "Video input is not set" }
-        input.setSourceConfig(value)
-    }
-
-    // VIDEO PROCESSING
-    /**
-     * Updates the transformation of the surface output.
-     * To be called when the source info provider or [isMirroringRequired] is updated.
-     */
-    private suspend fun getOutputSurfaces(): List<Triple<SurfaceDescriptor, Boolean, () -> Boolean>> {
-        return safeOutputCall { outputs ->
-            outputs.keys.filterIsInstance<IVideoSurfacePipelineOutputInternal>()
-                .mapNotNull {
-                    it.surfaceFlow.value?.let { surfaceDescriptor ->
-                        Triple(
-                            surfaceDescriptor,
-                            isMirroringRequired(),
-                            it::isStreaming
-                        )
-                    }
-                }
         }
     }
 
@@ -316,481 +195,48 @@ open class StreamerPipeline(
         return false
     }
 
-    private suspend fun getNumOfAudioStreamingOutputSafe(output: IPipelineOutput?): Int {
-        return safeOutputCall { outputs ->
-            outputs.keys.minus(output).filterIsInstance<IAudioPipelineOutputInternal>()
-                .count { it.isStreaming && it.withAudio }
-        }
-    }
-
-    private suspend fun getNumOfVideoStreamingOutputSafe(output: IPipelineOutput?): Int {
-        return safeOutputCall { outputs ->
-            outputs.keys.minus(output).filterIsInstance<IVideoPipelineOutputInternal>()
-                .count { it.isStreaming && it.withVideo }
-        }
-    }
-
+    // OUTPUTS
     /**
-     * Creates and adds an output to the pipeline.
+     * Creates an output connected to the pipeline.
      *
-     * @param withAudio whether the output has audio. If the [StreamerPipeline] does not have audio, it will be ignored.
-     * @param withVideo whether the output has video. If the [StreamerPipeline] does not have video, it will be ignored.
-     * @param endpointFactory the endpoint factory to add the output to
-     * @param targetRotation the target rotation of the output
+     * The connection only has the consumers of the media the output consumes:
+     * [IPipelineConnection.audio] if [withAudio] and the pipeline has audio,
+     * [IPipelineConnection.video] if [withVideo] and the pipeline has video.
      *
-     * @return the [EncodingPipelineOutput] created
+     * The output is registered once [factory] returns. Releasing the output removes it from the
+     * pipeline.
+     *
+     * @param withAudio whether the output consumes audio. Ignored if the pipeline has no audio.
+     * @param withVideo whether the output consumes video. Ignored if the pipeline has no video.
+     * @param factory the factory that creates the output with its connection
+     * @return the output created
+     * @throws Throwable in [AudioInputMode.CALLBACK], if the output consumes audio and another
+     * output already does
      */
-    suspend fun createEncodingOutput(
+    fun <T : IPipelineOutputInternal> createOutput(
         withAudio: Boolean = this.withAudio,
         withVideo: Boolean = this.withVideo,
-        endpointFactory: IEndpoint.Factory = DynamicEndpointFactory(),
-        @RotationValue targetRotation: Int = context.displayRotation
-    ): IConfigurableAudioVideoEncodingPipelineOutput {
+        factory: IPipelineOutputInternal.Factory<T>
+    ): T {
         if (isReleaseRequested.get()) {
             throw IllegalStateException("Pipeline is released")
         }
         require(withAudio || withVideo) { "At least one of audio or video must be set" }
-        val withAudioCorrected = if (this@StreamerPipeline.withAudio) {
-            withAudio
-        } else {
-            false
+        val connectionWithAudio = this.withAudio && withAudio
+        val connectionWithVideo = this.withVideo && withVideo
+        require(connectionWithAudio || connectionWithVideo) {
+            "The output needs audio or video that the pipeline does not have"
         }
-        val withVideoCorrected = if (this@StreamerPipeline.withVideo) {
-            withVideo
-        } else {
-            false
-        }
-
-        return withContext(dispatcherProvider.default) {
-            val output =
-                EncodingPipelineOutput(
-                    context,
-                    withAudioCorrected,
-                    withVideoCorrected,
-                    endpointFactory,
-                    targetRotation,
-                    dispatcherProvider
-                )
-            addOutput(output)
-        }
-    }
-
-    /**
-     * Adds an output.
-     *
-     * The output must not be already streaming. Also, audio and video source needs to be null.
-     *
-     * @param output the output to add
-     * @return the [output] added (same as input)
-     */
-    suspend fun <T : IPipelineOutput> addOutput(output: T): T {
-        if (isReleaseRequested.get()) {
-            throw IllegalStateException("Pipeline is released")
-        }
-        require((output is IVideoPipelineOutputInternal) || (output is IAudioPipelineOutputInternal)) {
-            "Output must be an audio or video output"
-        }
-
-        return withContext(dispatcherProvider.default) {
-            if (safeOutputCall { outputs -> outputs.contains(output) }) {
-                throw IllegalStateException("Output $output already added")
+        val connection = PipelineConnection(connectionWithAudio, connectionWithVideo)
+        val output = factory.create(connection, context, dispatcherProvider)
+        connection.output = output
+        synchronized(connections) {
+            if (isReleaseRequested.get()) {
+                throw IllegalStateException("Pipeline is released")
             }
-            require(!output.isStreaming) { "Output $output is already streaming" }
-
-            try {
-                val jobs = addOutputImpl(output, coroutineScope)
-                safeOutputCall {
-                    outputsToJobsMap[output] = jobs
-                }
-            } catch (t: Throwable) {
-                withContext(NonCancellable) {
-                    removeOutput(output)
-                    try {
-                        output.release()
-                    } catch (t2: Throwable) {
-                        Logger.e(
-                            TAG,
-                            "Error while releasing output $output after a failure to add it",
-                            t2
-                        )
-                    }
-                }
-                throw t
-            }
-            output
+            connections += connection
         }
-    }
-
-    /**
-     * Adds an output implementation.
-     *
-     * @return the list of jobs created for the output
-     */
-    private suspend fun addOutputImpl(output: IPipelineOutput, scope: CoroutineScope): List<Job> {
-        val jobs = mutableListOf<Job>()
-        if (output is IPipelineEventOutputInternal) {
-            require(output.streamEventListener == null) { "Output $output already have a listener" }
-            output.streamEventListener = object : IPipelineEventOutputInternal.Listener {
-                override suspend fun onStartStream() = withContextInputMutex {
-                    /**
-                     * Verify if the source configuration is still valid with the output configuration.
-                     * Another output could have changed the source configuration in the meantime.
-                     */
-                    if (output.withAudio) {
-                        require(withAudio) { "Do not need to set audio as it is a video only streamer" }
-                        if (output is IConfigurableAudioPipelineOutput) {
-                            val input = requireNotNull(_audioInput) { "Audio input is not set" }
-                            val inputSourceConfig =
-                                requireNotNull(input.sourceConfigFlow.value) { "Input audio source config is not set" }
-                            val outputSourceConfig =
-                                requireNotNull(output.audioSourceConfigFlow.value) {
-                                    "Output audio source config is not set"
-                                }
-                            require(outputSourceConfig.isCompatibleWith(inputSourceConfig)) { "Output audio source config is not compatible with input audio source config" }
-                        }
-                    }
-                    if (output.withVideo) {
-                        require(withVideo) { "Do not need to set video as it is an audio only streamer" }
-                        if (output is IConfigurableVideoPipelineOutput) {
-                            val input = requireNotNull(_videoInput) { "Video input is not set" }
-                            val inputSourceConfig =
-                                requireNotNull(input.sourceConfigFlow.value) { "Input video source config is not set" }
-                            val outputSourceConfig =
-                                requireNotNull(output.videoSourceConfigFlow.value) {
-                                    "Output video codec config is not set"
-                                }
-                            require(outputSourceConfig.isCompatibleWith(inputSourceConfig)) { "Output video source config is not compatible with input video source config" }
-                        }
-                    }
-
-                    // Start stream if it is not already started
-                    startInputStreamsUnsafe(output)
-                }
-
-                override suspend fun onStopStream() = withContextInputMutex {
-                    Logger.i(TAG, "Stopping output $output")
-                    stopStreamInputsIfNeededUnsafe(output)
-                }
-            }
-        } else {
-            jobs += scope.launch {
-                output.isStreamingFlow.collect { isStreaming ->
-                    try {
-                        if (isStreaming) {
-                            if (output !is IPipelineEventOutputInternal) {
-                                inputMutex.withLock {
-                                    startInputStreamsUnsafe(output)
-                                }
-                            }
-                        } else {
-                            if (output !is IPipelineEventOutputInternal) {
-                                inputMutex.withLock {
-                                    stopStreamInputsIfNeededUnsafe(output)
-                                }
-                            }
-                        }
-                    } catch (t: Throwable) {
-                        Logger.e(
-                            TAG,
-                            "Error while handling output $output streaming state change: $t",
-                        )
-                    }
-                }
-            }
-        }
-
-        if (output is IAudioPipelineOutputInternal) {
-            if (withAudio) {
-                val audioInput = requireNotNull(_audioInput) { "Audio input is not set" }
-                if (audioInputMode == AudioInputMode.CALLBACK) {
-                    require(output is IAudioCallbackPipelineOutputInternal) {
-                        "Output $output must be an audio callback output"
-                    }
-                    addAudioAsyncOutputIfNeeded(
-                        audioInput,
-                        output
-                    )
-                }
-                if (output is IConfigurableAudioPipelineOutputInternal) {
-                    jobs += addConfigurableAudioOutput(output)
-                }
-            } else {
-                Logger.w(TAG, "Pipeline has no audio")
-            }
-        }
-
-        if (output is IVideoPipelineOutputInternal) {
-            if (withVideo) {
-                addVideoOutputIfNeeded(output, scope)?.let {
-                    jobs += it
-                }
-                if (output is IConfigurableVideoPipelineOutputInternal) {
-                    addConfigurableVideoOutput(output)
-                }
-            } else {
-                Logger.w(TAG, "Pipeline has no video")
-            }
-        }
-
-        return jobs
-    }
-
-    private suspend fun buildAudioSourceConfig(
-        currentOutput: IConfigurableAudioPipelineOutputInternal? = null,
-        newAudioSourceConfig: AudioSourceConfig? = null
-    ): AudioSourceConfig {
-        val audioSourceConfigs = safeOutputCall { streamingOutputs ->
-            streamingOutputs.keys.filterIsInstance<IAudioPipelineOutputInternal>()
-                .filter { it != currentOutput }
-                .mapNotNull {
-                    (it as? IConfigurableAudioPipelineOutputInternal)?.audioSourceConfigFlow?.value
-                }.toMutableSet()
-        }
-        newAudioSourceConfig?.let { audioSourceConfigs.add(it) }
-        return SourceConfigUtils.buildAudioSourceConfig(audioSourceConfigs)
-    }
-
-    private suspend fun addAudioAsyncOutputIfNeeded(
-        audioInput: AudioInput,
-        output: IAudioCallbackPipelineOutputInternal
-    ) {
-        val numOfAudioOutput = safeOutputCall {
-            outputsToJobsMap.keys.filterIsInstance<IAudioPipelineOutputInternal>().size
-        }
-        require(numOfAudioOutput == 0) {
-            "Only one audio output is allowed for sync source but already $numOfAudioOutput found"
-        }
-
-        output.audioFrameRequestedListener = audioInput.frameRequestedListener
-    }
-
-    private fun addConfigurableAudioOutput(
-        output: IConfigurableAudioPipelineOutputInternal
-    ): Job {
-        require(output.audioSourceConfigFlow.value == null) { "Output $output already have an audio source config" }
-
-        // Catch the config invalidation
-        val job = coroutineScope.launch {
-            output.audioSourceConfigFlow.drop(1).collect { sourceConfig ->
-                if (sourceConfig == null) {
-                    withContextInputMutex {
-                        try {
-                            setAudioSourceConfig(buildAudioSourceConfig(output))
-                        } catch (t: Throwable) {
-                            Logger.e(
-                                TAG,
-                                "Error while setting audio source config after invalidation for output $output: $t"
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // Apply future audio source config
-        require(output.audioConfigEventListener == null) { "Output $output already have an audio listener" }
-        output.audioConfigEventListener =
-            object : IConfigurableAudioPipelineOutputInternal.Listener {
-                override suspend fun onSetAudioSourceConfig(newAudioSourceConfig: AudioSourceConfig) =
-                    withContextInputMutex {
-                        setAudioSourceConfig(buildAudioSourceConfig(output, newAudioSourceConfig))
-                    }
-            }
-
-        return job
-    }
-
-    private fun addVideoSurfaceOutputIfNeeded(
-        output: IVideoSurfacePipelineOutputInternal, scope: CoroutineScope
-    ): Job {
-        return scope.launch {
-            output.surfaceFlow.runningHistoryNotNull()
-                .collect { (previousSurfaceDescriptor, newSurfaceDescriptor) ->
-                    Logger.i(TAG, "Surface changed")
-                    if (previousSurfaceDescriptor?.surface == newSurfaceDescriptor?.surface) {
-                        return@collect
-                    }
-
-                    val input = requireNotNull(_videoInput) { "Video input is not set" }
-
-                    previousSurfaceDescriptor?.let {
-                        Logger.i(TAG, "Removing previous surface: $previousSurfaceDescriptor")
-                        input.removeOutputSurface(it.surface)
-                    }
-                    if (isReleaseRequested.get()) {
-                        Logger.w(TAG, "Pipeline is released, dropping new surface")
-                        return@collect
-                    }
-                    try {
-                        newSurfaceDescriptor?.let {
-                            Logger.i(TAG, "Adding new surface: $newSurfaceDescriptor")
-                            input.addOutputSurface(
-                                it,
-                                isMirroringRequired(),
-                                output::isStreaming
-                            )
-                        }
-                    } catch (t: Throwable) {
-                        Logger.e(TAG, "Error while adding new surface: $newSurfaceDescriptor: $t")
-                    }
-                }
-        }
-    }
-
-    private fun addVideoOutputIfNeeded(
-        output: IVideoPipelineOutputInternal, scope: CoroutineScope
-    ): Job? {
-        var job: Job? = null
-        if (withVideo) {
-            when {
-                output is IVideoSurfacePipelineOutputInternal -> {
-                    job = addVideoSurfaceOutputIfNeeded(output, scope)
-                }
-
-                else -> throw NotImplementedError("Output type $output is not supported")
-            }
-        } else {
-            Logger.w(TAG, "Pipeline has no video")
-        }
-        return job
-    }
-
-    private suspend fun buildVideoSourceConfig(
-        currentOutput: IConfigurableVideoPipelineOutputInternal? = null,
-        newVideoSourceConfig: VideoSourceConfig? = null
-    ): VideoSourceConfig {
-        val videoSourceConfigs =
-            safeOutputCall { streamingOutputs ->
-                streamingOutputs.keys.filterIsInstance<IVideoPipelineOutputInternal>()
-                    .filterIsInstance<IConfigurableVideoPipelineOutputInternal>()
-                    .filter { it != currentOutput }
-                    .mapNotNull { it.videoSourceConfigFlow.value }.toMutableSet()
-            }
-        newVideoSourceConfig?.let { videoSourceConfigs.add(it) }
-        return SourceConfigUtils.buildVideoSourceConfig(videoSourceConfigs)
-    }
-
-    private fun addConfigurableVideoOutput(
-        output: IConfigurableVideoPipelineOutputInternal
-    ) {
-        require(output.videoSourceConfigFlow.value == null) { "Output $output already have a video source config" }
-        // Catch the config invalidation
-        coroutineScope.launch {
-            output.videoSourceConfigFlow.drop(1).collect { sourceConfig ->
-                if (sourceConfig == null) {
-                    withContextInputMutex {
-                        try {
-                            setVideoSourceConfig(buildVideoSourceConfig(output))
-                        } catch (t: Throwable) {
-                            Logger.e(
-                                TAG,
-                                "Error while setting video source config after invalidation for output $output: $t"
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // Apply future video source config
-        require(output.videoConfigEventListener == null) { "Output $output already have a video listener" }
-        output.videoConfigEventListener =
-            object : IConfigurableVideoPipelineOutputInternal.Listener {
-                override suspend fun onSetVideoSourceConfig(newVideoSourceConfig: VideoSourceConfig) =
-                    withContextInputMutex {
-                        setVideoSourceConfig(buildVideoSourceConfig(output, newVideoSourceConfig))
-                    }
-            }
-    }
-
-    /**
-     * Removes an output.
-     *
-     * It will stop the stream.
-     */
-    private suspend fun detachOutput(output: IPipelineOutput) {
-        Logger.i(TAG, "Detaching output $output")
-
-        // Clean streamer output
-        if (output is IConfigurableVideoPipelineOutputInternal) {
-            output.videoConfigEventListener = null
-        }
-        if (output is IConfigurableAudioPipelineOutputInternal) {
-            output.audioConfigEventListener = null
-        }
-        if (output is IPipelineEventOutputInternal) {
-            output.streamEventListener = null
-        }
-        if (output is IAudioCallbackPipelineOutputInternal) {
-            output.audioFrameRequestedListener = null
-        }
-        if (output is IVideoSurfacePipelineOutputInternal) {
-            output.surfaceFlow.value?.let {
-                _videoInput?.removeOutputSurface(it.surface)
-            }
-        }
-        if (output is IVideoCallbackPipelineOutputInternal) {
-            output.videoFrameRequestedListener = null
-        }
-    }
-
-    /**
-     * Removes an output.
-     *
-     * It will stop the stream.
-     */
-    suspend fun removeOutput(output: IPipelineOutput) =
-        withContext(dispatcherProvider.default) {
-            safeOutputCall { outputs ->
-                if (!outputs.contains(output)) {
-                    Logger.w(TAG, "Output $output not found")
-                    return@safeOutputCall
-                }
-                outputs[output]?.forEach { it.cancel() }
-                outputs.remove(output)
-            }
-
-            inputMutex.withLock {
-                stopStreamInputsIfNeededUnsafe(output)
-            }
-
-            try {
-                detachOutput(output)
-            } catch (t: Throwable) {
-                Logger.w(TAG, "removeOutput: Can't detach output $output: ${t.message}")
-            }
-        }
-
-    private suspend fun startInputStreamsUnsafe(output: IPipelineOutput) {
-        if (output.withAudio) {
-            require(_audioInput?.sourceFlow?.value != null) { "At least one audio source must be provided" }
-        }
-        if (output.withVideo) {
-            require(_videoInput?.sourceFlow?.value != null) { "At least one video source must be provided" }
-        }
-        val isAudioSourceStreaming = if (output.withAudio) {
-            val input = requireNotNull(_audioInput)
-            val wasStreaming = input.isStreamingFlow.value
-            input.startStream()
-            wasStreaming
-        } else {
-            false
-        }
-        if (output.withVideo) {
-            val input = requireNotNull(_videoInput)
-            try {
-                input.startStream()
-            } catch (t: Throwable) {
-                // Restore audio source state
-                if (!isAudioSourceStreaming) {
-                    withContext(NonCancellable) {
-                        _audioInput?.stopStream()
-                    }
-                }
-                throw t
-            }
-        }
-        _isStreamingFlow.emit(true)
+        return output
     }
 
     /**
@@ -805,24 +251,25 @@ open class StreamerPipeline(
         }
 
         withContext(dispatcherProvider.default) {
-            val jobs = mutableListOf<Job>()
+            val outputs = outputs
+            require(outputs.isNotEmpty()) { "At least one output must be created" }
+
             val exceptions = mutableListOf<Throwable>()
-            safeOutputCall { outputs ->
-                outputs.keys.forEach { output ->
-                    jobs += coroutineScope.launch {
-                        try {
-                            output.startStream()
-                        } catch (t: Throwable) {
+            outputs.map { output ->
+                coroutineScope.launch {
+                    try {
+                        output.startStream()
+                    } catch (t: Throwable) {
+                        synchronized(exceptions) {
                             exceptions += t
-                            Logger.w(
-                                TAG,
-                                "startStream: Can't start output $output: ${t.message}"
-                            )
                         }
+                        Logger.w(
+                            TAG,
+                            "startStream: Can't start output $output: ${t.message}"
+                        )
                     }
                 }
-            }
-            jobs.joinAll()
+            }.joinAll()
 
             if (exceptions.isNotEmpty()) {
                 if (exceptions.size == 1) {
@@ -840,12 +287,12 @@ open class StreamerPipeline(
     private suspend fun stopStreamInputsUnsafe() {
         try {
             try {
-                _audioInput?.stopStream()
+                audioConsumers?.input?.stopStream()
             } catch (t: Throwable) {
                 Logger.w(TAG, "stopStream: Can't stop audio input: ${t.message}")
             }
             try {
-                _videoInput?.stopStream()
+                videoConsumers?.input?.stopStream()
             } catch (t: Throwable) {
                 Logger.w(TAG, "stopStream: Can't stop video input: ${t.message}")
             }
@@ -854,150 +301,54 @@ open class StreamerPipeline(
         }
     }
 
-    /**
-     * Stops input streams that are no longer needed.
-     */
-    private suspend fun stopStreamInputsIfNeededUnsafe(output: IPipelineOutput) {
-        // If sources are not streaming, do nothing
-        var isAudioSourceStreaming =
-            _audioInput != null && _audioInput.isStreamingFlow.value
-        var isVideoSourceStreaming =
-            _videoInput != null && _videoInput.isStreamingFlow.value
-        if (!isAudioSourceStreaming && !isVideoSourceStreaming) {
-            return
-        }
-
-        val audioJob = _audioInput?.let {
+    private suspend fun stopStreamOutputs(outputs: List<IPipelineOutput>) {
+        outputs.map { output ->
             coroutineScope.launch {
-                // Stop audio input if it is the last audio output
-                if (output.withAudio && getNumOfAudioStreamingOutputSafe(output) == 0) {
-                    Logger.d(TAG, "No more audio output. Stopping audio input.")
-                    try {
-                        it.stopStream()
-                    } catch (t: Throwable) {
-                        Logger.w(
-                            TAG,
-                            "stopStream: Can't stop audio input: ${t.message}"
-                        )
-                    }
-                }
-            }
-        }
-
-        val videoJob = _videoInput?.let {
-            coroutineScope.launch {
-                // Stop video input if it is the last video output
-                if (output.withVideo && getNumOfVideoStreamingOutputSafe(output) == 0) {
-                    Logger.d(TAG, "No more video output. Stopping video input.")
-                    try {
-                        it.stopStream()
-                    } catch (t: Throwable) {
-                        Logger.w(
-                            TAG,
-                            "stopStream: Can't stop video input: ${t.message}"
-                        )
-                    }
-                }
-            }
-        }
-
-        audioJob?.join()
-        videoJob?.join()
-
-        // set isStreamingFlow to false if no more inputs are streaming
-        isAudioSourceStreaming =
-            _audioInput != null && _audioInput.isStreamingFlow.value
-        isVideoSourceStreaming =
-            _videoInput != null && _videoInput.isStreamingFlow.value
-        if (!isAudioSourceStreaming && !isVideoSourceStreaming) {
-            _isStreamingFlow.emit(false)
-        }
-    }
-
-    private fun stopStreamOutputs(outputs: Set<IPipelineOutput>): List<Job> {
-        val jobs = mutableListOf<Job>()
-        outputs.forEach { output ->
-            jobs += coroutineScope.launch {
                 try {
                     output.stopStream()
                 } catch (t: Throwable) {
                     Logger.w(TAG, "stopStream: Can't stop output $output: ${t.message}")
                 }
             }
-        }
-        return jobs
-    }
-
-    private suspend fun stopStreamOutputs() {
-        val jobs = mutableListOf<Job>()
-        safeStreamingOutputCall { outputs ->
-            jobs += stopStreamOutputs(outputs.keys)
-        }
-        jobs.joinAll()
+        }.joinAll()
     }
 
     /**
      * Stops all streams.
      *
-     * It stops audio and video sources and calls [IPipelineOutput.stopStream] on all outputs.
+     * It calls [IPipelineOutput.stopStream] on all outputs, then stops the audio and video
+     * sources. Stopping the outputs first lets each of them stop consuming in order (for an
+     * encoding output: stop drawing into the encoder surface before the encoder is flushed).
      */
     override suspend fun stopStream() {
         if (isReleaseRequested.get()) {
             throw IllegalStateException("Pipeline is released")
         }
         withContext(dispatcherProvider.default) {
-            inputMutex.withLock {
-                stopStreamInputsUnsafe()
-            }
+            stopStreamOutputs(outputs)
 
-            stopStreamOutputs()
+            stopStreamInputsUnsafe()
         }
     }
 
     private suspend fun releaseSourcesUnsafe() {
         try {
-            _audioInput?.release()
+            audioConsumers?.input?.release()
         } catch (t: Throwable) {
             Logger.w(TAG, "release: Can't release audio input: ${t.message}")
         }
         try {
-            _videoInput?.release()
+            videoConsumers?.input?.release()
         } catch (t: Throwable) {
             Logger.w(TAG, "release: Can't release video input: ${t.message}")
-        }
-    }
-
-    private suspend fun releaseOutputs() {
-        safeOutputCall { outputs ->
-            outputs.entries.forEach { (output, outputJobs) ->
-                outputJobs.forEach { it.cancel() }
-
-                try {
-                    detachOutput(output)
-                } catch (t: Throwable) {
-                    Logger.w(
-                        TAG,
-                        "release: Can't detach output $output: ${t.message}"
-                    )
-                }
-                try {
-                    output.release()
-                } catch (t: Throwable) {
-                    Logger.w(
-                        TAG,
-                        "release: Can't release output $output: ${t.message}"
-                    )
-                }
-            }
-            outputs.clear()
         }
     }
 
     /**
      * Releases all resources.
      *
-     * It releases the audio and video sources and the processors.
-     * It also calls [IPipelineOutput.release] on all outputs.
+     * It calls [IPipelineOutput.release] on all outputs, then releases the audio and video sources
+     * and the processors.
      */
     override suspend fun release() {
         if (isReleaseRequested.getAndSet(true)) {
@@ -1006,52 +357,72 @@ open class StreamerPipeline(
         }
         Logger.d(TAG, "Releasing pipeline")
         withContext(dispatcherProvider.default) {
-            // Sources
-            inputMutex.withLock {
+            // Outputs: each output disconnects itself while the inputs are still alive.
+            outputs.forEach { output ->
                 try {
-                    releaseSourcesUnsafe()
+                    output.release()
+                } catch (t: Throwable) {
+                    Logger.w(TAG, "release: Can't release output $output: ${t.message}")
+                }
+            }
+            // Outputs that did not close their connection
+            synchronized(connections) { connections.toList() }.forEach {
+                try {
+                    it.close()
                 } catch (t: Throwable) {
                     Logger.w(
                         TAG,
-                        "release: Can't release sources: ${t.message}"
+                        "release: Can't close the connection of ${it.output}: ${t.message}"
                     )
                 }
             }
-            Logger.d(TAG, "Sources released")
+            Logger.d(TAG, "Outputs released")
 
-            // Outputs
-            releaseOutputs()
+            // Sources
+            try {
+                releaseSourcesUnsafe()
+            } catch (t: Throwable) {
+                Logger.w(TAG, "release: Can't release sources: ${t.message}")
+            }
+            Logger.d(TAG, "Sources released")
 
             coroutineScope.cancel()
         }
     }
 
-    private suspend fun <T> safeOutputCall(block: suspend (MutableMap<IPipelineOutput, List<Job>>) -> T) =
-        withContext(dispatcherProvider.default) {
-            outputMapMutex.withLock {
-                block(outputsToJobsMap)
-            }
-        }
-
-    private suspend fun <T> safeStreamingOutputCall(block: suspend (Map<IPipelineOutput, List<Job>>) -> T) =
-        safeOutputCall { outputs ->
-            val streamingOutputs =
-                outputs.filter { it.key.isStreamingFlow.value }
-            block(streamingOutputs)
-        }
-
     /**
-     * Executes a block with the [coroutineDispatcher] and the [inputMutex] locked.
+     * The connection of an output to this pipeline: its audio consumer and its video consumer.
+     *
+     * @param withAudio whether the output consumes audio: the connection has an audio consumer
+     * @param withVideo whether the output consumes video: the connection has a video consumer
      */
-    private suspend fun <T> withContextInputMutex(block: suspend () -> T): T {
-        if (isReleaseRequested.get()) {
-            throw IllegalStateException("Pipeline is released")
-        }
-        return withContext(dispatcherProvider.default) {
-            inputMutex.withLock {
-                block()
+    private inner class PipelineConnection(withAudio: Boolean, withVideo: Boolean) :
+        IPipelineConnection {
+        lateinit var output: IPipelineOutputInternal
+        private val isClosed = AtomicBoolean(false)
+
+        override val audio = if (withAudio) audioConsumers?.createConsumer() else null
+        override val video = if (withVideo) videoConsumers?.createConsumer() else null
+
+        override suspend fun close() {
+            if (isClosed.getAndSet(true)) {
+                return
             }
+            // The surface first: the pipeline stops drawing into it before anything else
+            try {
+                video?.close()
+            } catch (t: Throwable) {
+                Logger.w(TAG, "close: Can't close the video consumer of $output: ${t.message}")
+            }
+            try {
+                audio?.close()
+            } catch (t: Throwable) {
+                Logger.w(TAG, "close: Can't close the audio consumer of $output: ${t.message}")
+            }
+            synchronized(connections) { connections.remove(this) }
         }
+
+        override fun toString() = "PipelineConnection(output=$output)"
     }
 
     companion object {
@@ -1080,7 +451,7 @@ enum class AudioInputMode {
     PUSH,
 
     /**
-     * The audio is pulled by the output.
+     * The audio is pulled by the output. Only one output can consume audio.
      */
     CALLBACK,
 }
