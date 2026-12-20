@@ -22,7 +22,6 @@ import android.media.AudioPlaybackCaptureConfiguration
 import android.media.AudioRecord
 import android.media.projection.MediaProjection
 import android.os.Build
-import android.os.Process
 import androidx.annotation.RequiresApi
 import androidx.annotation.RequiresPermission
 import io.github.thibaultbee.streampack.core.elements.sources.SourceState
@@ -37,14 +36,14 @@ import io.github.thibaultbee.streampack.core.pipelines.utils.HandlerThreadExecut
  * captures audio playback.
  *
  * @param mediaProjection The media projection
+ * @param handlerThreadExecutor The executor on which [MediaProjection.Callback] is called. It is
+ * owned by the source and quit on [release].
  */
 @RequiresApi(Build.VERSION_CODES.Q)
 internal class MediaProjectionAudioSource(
     override val mediaProjection: MediaProjection,
+    private val handlerThreadExecutor: HandlerThreadExecutor
 ) : AudioRecordSource(), IMediaProjectionSource {
-    private val handlerThreadExecutor =
-        HandlerThreadExecutor(THREAD_NAME, Process.THREAD_PRIORITY_DEFAULT)
-
     private val mediaProjectionCallback = object : MediaProjection.Callback() {
         override fun onStop() {
             super.onStop()
@@ -91,7 +90,5 @@ internal class MediaProjectionAudioSource(
 
     companion object {
         private const val TAG = "MediaProjectionAudio"
-
-        private const val THREAD_NAME = "MediaProjectionAudio"
     }
 }

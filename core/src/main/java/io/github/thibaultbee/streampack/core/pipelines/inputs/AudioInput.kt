@@ -244,7 +244,7 @@ internal class AudioInput(
                 }
 
                 // Prepare new video source
-                val newAudioSource = audioSourceFactory.create(context)
+                val newAudioSource = audioSourceFactory.create(context, dispatcherProvider)
 
                 sourceConfig?.let { newAudioSource.configure(it) }
                 if (isStreaming) {

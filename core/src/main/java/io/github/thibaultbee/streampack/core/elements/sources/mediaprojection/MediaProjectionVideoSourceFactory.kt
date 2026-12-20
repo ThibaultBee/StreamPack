@@ -20,7 +20,7 @@ import android.media.projection.MediaProjection
 import io.github.thibaultbee.streampack.core.elements.sources.video.IVideoSource
 import io.github.thibaultbee.streampack.core.elements.sources.video.IVideoSourceInternal
 import io.github.thibaultbee.streampack.core.elements.utils.RotationValue
-import io.github.thibaultbee.streampack.core.pipelines.DispatcherProvider.Companion.THREAD_NAME_VIRTUAL_DISPLAY
+import io.github.thibaultbee.streampack.core.pipelines.DispatcherProvider.Companion.THREAD_NAME_MEDIA_PROJECTION
 import io.github.thibaultbee.streampack.core.pipelines.IVideoDispatcherProvider
 import io.github.thibaultbee.streampack.core.utils.InternalStreamPackApi
 
@@ -43,7 +43,7 @@ internal class MediaProjectionVideoSourceFactory(
         val source = MediaProjectionVideoSource(
             context,
             mediaProjection,
-            dispatcherProvider.createVideoHandlerExecutor(THREAD_NAME_VIRTUAL_DISPLAY),
+            dispatcherProvider.createVideoHandlerExecutor(THREAD_NAME_MEDIA_PROJECTION),
             overrideRotation
         )
         return source

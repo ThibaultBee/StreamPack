@@ -4,6 +4,7 @@ import android.content.Context
 import io.github.thibaultbee.streampack.core.elements.sources.audio.AudioSourceConfig
 import io.github.thibaultbee.streampack.core.elements.sources.audio.IAudioSource
 import io.github.thibaultbee.streampack.core.elements.sources.audio.IAudioSourceInternal
+import io.github.thibaultbee.streampack.core.pipelines.IAudioDispatcherProvider
 import io.github.thibaultbee.streampack.core.utils.InternalStreamPackApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -47,7 +48,10 @@ class StubAudioSource : IAudioSourceInternal {
     }
 
     class Factory : IAudioSource.Factory {
-        override suspend fun create(context: Context): IAudioSourceInternal {
+        override suspend fun create(
+            context: Context,
+            dispatcherProvider: IAudioDispatcherProvider
+        ): IAudioSourceInternal {
             return StubAudioSource()
         }
 

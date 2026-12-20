@@ -20,6 +20,7 @@ import android.media.audiofx.AudioEffect
 import io.github.thibaultbee.streampack.core.elements.sources.audio.IAudioSource
 import io.github.thibaultbee.streampack.core.elements.sources.audio.IAudioSourceInternal
 import io.github.thibaultbee.streampack.core.elements.sources.audiorecord.AudioRecordSource.Companion.isEffectAvailable
+import io.github.thibaultbee.streampack.core.pipelines.IAudioDispatcherProvider
 import io.github.thibaultbee.streampack.core.utils.InternalStreamPackApi
 import java.util.UUID
 
@@ -30,10 +31,16 @@ internal abstract class AudioRecordSourceFactory(
     /**
      * Create an [AudioRecordSource] implementation.
      */
-    internal abstract suspend fun createImpl(context: Context): AudioRecordSource
+    internal abstract suspend fun createImpl(
+        context: Context,
+        dispatcherProvider: IAudioDispatcherProvider
+    ): AudioRecordSource
 
-    override suspend fun create(context: Context): IAudioSourceInternal {
-        return createImpl(context).apply {
+    override suspend fun create(
+        context: Context,
+        dispatcherProvider: IAudioDispatcherProvider
+    ): IAudioSourceInternal {
+        return createImpl(context, dispatcherProvider).apply {
             effects.forEach { effect ->
                 if (isEffectAvailable(effect)) {
                     addEffect(effect)

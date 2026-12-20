@@ -20,7 +20,7 @@ import android.media.MediaRecorder
 import io.github.thibaultbee.streampack.core.elements.sources.audio.IAudioSourceInternal
 import io.github.thibaultbee.streampack.core.elements.sources.audiorecord.AudioRecordSourceFactory
 import io.github.thibaultbee.streampack.core.elements.utils.AudioSourceValue
-import io.github.thibaultbee.streampack.core.utils.InternalStreamPackApi
+import io.github.thibaultbee.streampack.core.pipelines.IAudioDispatcherProvider
 import java.util.UUID
 
 /**
@@ -29,13 +29,15 @@ import java.util.UUID
  * @param audioSource the audio source to use (e.g., MediaRecorder.AudioSource.MIC)
  * @param effects a set of audio effects to apply to the audio source
  */
-@OptIn(InternalStreamPackApi::class)
 internal class MicrophoneSourceFactory(
     @AudioSourceValue val audioSource: Int = MediaRecorder.AudioSource.CAMCORDER,
     effects: Set<UUID> = defaultAudioEffects
 ) :
     AudioRecordSourceFactory(effects) {
-    override suspend fun createImpl(context: Context) = MicrophoneSource(audioSource)
+    override suspend fun createImpl(
+        context: Context,
+        dispatcherProvider: IAudioDispatcherProvider
+    ) = MicrophoneSource(audioSource)
 
     override fun isSourceEquals(source: IAudioSourceInternal?): Boolean {
         return source is MicrophoneSource && this.audioSource == source.audioSource

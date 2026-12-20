@@ -22,7 +22,8 @@ import androidx.annotation.RequiresApi
 import io.github.thibaultbee.streampack.core.elements.sources.audio.IAudioSourceInternal
 import io.github.thibaultbee.streampack.core.elements.sources.audiorecord.AudioRecordSource
 import io.github.thibaultbee.streampack.core.elements.sources.audiorecord.AudioRecordSourceFactory
-import io.github.thibaultbee.streampack.core.utils.InternalStreamPackApi
+import io.github.thibaultbee.streampack.core.pipelines.DispatcherProvider.Companion.THREAD_NAME_MEDIA_PROJECTION
+import io.github.thibaultbee.streampack.core.pipelines.IAudioDispatcherProvider
 import java.util.UUID
 
 /**
@@ -38,8 +39,14 @@ internal class MediaProjectionAudioSourceFactory(
     private val mediaProjection: MediaProjection,
     effects: Set<UUID> = defaultAudioEffects
 ) : AudioRecordSourceFactory(effects) {
-    override suspend fun createImpl(context: Context): AudioRecordSource {
-        return MediaProjectionAudioSource(mediaProjection)
+    override suspend fun createImpl(
+        context: Context,
+        dispatcherProvider: IAudioDispatcherProvider
+    ): AudioRecordSource {
+        return MediaProjectionAudioSource(
+            mediaProjection,
+            dispatcherProvider.createAudioHandlerExecutor(THREAD_NAME_MEDIA_PROJECTION)
+        )
     }
 
     override fun isSourceEquals(source: IAudioSourceInternal?): Boolean {
