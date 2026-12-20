@@ -21,6 +21,7 @@ import android.util.Log
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.thibaultbee.streampack.core.elements.encoders.AudioCodecConfig
 import io.github.thibaultbee.streampack.core.elements.encoders.VideoCodecConfig
+import io.github.thibaultbee.streampack.core.elements.sources.SourceState
 import io.github.thibaultbee.streampack.core.elements.sources.StubAudioSource
 import io.github.thibaultbee.streampack.core.elements.sources.StubVideoSurfaceSource
 import io.github.thibaultbee.streampack.core.elements.sources.audio.IAudioSource
@@ -93,13 +94,67 @@ class StreamerPipelineTest {
 
         streamerPipeline.startStream()
         assertTrue(streamerPipeline.isStreamingFlow.first { it })
-        assertTrue(audioSource.isStreamingFlow.value)
-        assertTrue(videoSource.isStreamingFlow.value)
+        assertTrue(audioSource.stateFlow.value.isStreaming)
+        assertTrue(videoSource.stateFlow.value.isStreaming)
 
         streamerPipeline.stopStream()
         assertFalse(streamerPipeline.isStreamingFlow.first { !it })
-        assertFalse(audioSource.isStreamingFlow.value)
-        assertFalse(videoSource.isStreamingFlow.value)
+        assertFalse(audioSource.stateFlow.value.isStreaming)
+        assertFalse(videoSource.stateFlow.value.isStreaming)
+    }
+
+    @Test
+    fun testSourceInterruptionIsRelayedAndKept() = runTest {
+        streamerPipeline = buildStreamerPipeline(
+            context,
+            StubAudioSource.Factory(),
+            StubVideoSurfaceSource.Factory()
+        )
+        streamerPipeline.createStubOutput()
+        val videoSource = streamerPipeline.videoInput.sourceFlow.value as StubVideoSurfaceSource
+        val interrupted = SourceState.Interrupted(SourceState.Reason.IN_USE_BY_ANOTHER_APP)
+
+        streamerPipeline.startStream()
+        assertEquals(
+            SourceState.Streaming,
+            streamerPipeline.videoInput.sourceStateFlow.first { it == SourceState.Streaming }
+        )
+
+        // Another app takes the camera
+        videoSource.interrupt(SourceState.Reason.IN_USE_BY_ANOTHER_APP)
+        assertEquals(
+            interrupted,
+            streamerPipeline.videoInput.sourceStateFlow.first { it is SourceState.Interrupted }
+        )
+        assertFalse(streamerPipeline.videoInput.isStreamingFlow.first { !it })
+
+        // Stopping the input after the interruption keeps its reason
+        streamerPipeline.stopStream()
+        assertEquals(interrupted, videoSource.stateFlow.value)
+        assertEquals(interrupted, streamerPipeline.videoInput.sourceStateFlow.value)
+    }
+
+    @Test
+    fun testSilencedSourceKeepsStreaming() = runTest {
+        streamerPipeline = buildStreamerPipeline(
+            context,
+            StubAudioSource.Factory(),
+            StubVideoSurfaceSource.Factory()
+        )
+        val output = streamerPipeline.createStubOutput()
+        val audioSource = streamerPipeline.audioInput.sourceFlow.value as StubAudioSource
+
+        streamerPipeline.startStream()
+        audioSource.interrupt(SourceState.Reason.SILENCED)
+        assertEquals(
+            SourceState.Interrupted(SourceState.Reason.SILENCED),
+            streamerPipeline.audioInput.sourceStateFlow.first { it is SourceState.Interrupted }
+        )
+
+        // A silenced source still delivers (silent) frames: nothing stops
+        assertTrue(audioSource.stateFlow.value.isStreaming)
+        assertTrue(streamerPipeline.audioInput.isStreamingFlow.value)
+        assertTrue(output.isStreamingFlow.value)
     }
 
     // Test on create/release output
@@ -136,8 +191,8 @@ class StreamerPipelineTest {
         // Releasing a streaming output removes it from the pipeline and stops the inputs
         output.release()
         assertFalse(streamerPipeline.isStreamingFlow.value)
-        assertFalse(audioSource.isStreamingFlow.value)
-        assertFalse(videoSource.isStreamingFlow.value)
+        assertFalse(audioSource.stateFlow.value.isStreaming)
+        assertFalse(videoSource.stateFlow.value.isStreaming)
 
         // The pipeline has no output anymore
         try {

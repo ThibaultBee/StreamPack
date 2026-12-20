@@ -16,11 +16,16 @@
 package io.github.thibaultbee.streampack.core.elements.sources.audiorecord
 
 import android.Manifest
+import android.media.AudioManager
 import android.media.AudioRecord
+import android.media.AudioRecordingConfiguration
 import android.media.AudioTimestamp
 import android.media.audiofx.AudioEffect
 import android.os.Build
+import androidx.annotation.RequiresApi
 import androidx.annotation.RequiresPermission
+import io.github.thibaultbee.streampack.core.elements.sources.SourceState
+import io.github.thibaultbee.streampack.core.elements.sources.setStopped
 import io.github.thibaultbee.streampack.core.elements.sources.audio.AudioSourceConfig
 import io.github.thibaultbee.streampack.core.elements.sources.audio.IAudioSourceInternal
 import io.github.thibaultbee.streampack.core.elements.sources.audiorecord.AudioRecordEffect.Companion.isValidUUID
@@ -32,7 +37,7 @@ import io.github.thibaultbee.streampack.core.elements.utils.time.TimeUtils
 import io.github.thibaultbee.streampack.core.logger.Logger
 import io.github.thibaultbee.streampack.core.utils.InternalStreamPackApi
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import java.nio.ByteBuffer
 import java.util.UUID
 
@@ -53,8 +58,21 @@ internal abstract class AudioRecordSource : IAudioSourceInternal, IAudioRecordSo
     private val isRunning: Boolean
         get() = audioRecord?.recordingState == AudioRecord.RECORDSTATE_RECORDING
 
-    protected val _isStreamingFlow = MutableStateFlow(false)
-    override val isStreamingFlow = _isStreamingFlow.asStateFlow()
+    final override val stateFlow: StateFlow<SourceState>
+        field = MutableStateFlow<SourceState>(SourceState.Idle)
+
+    /**
+     * Follows whether this client is silenced (another app captures the microphone, or the
+     * microphone access is turned off). Android 10+.
+     */
+    private val recordingCallback by lazy {
+        @RequiresApi(Build.VERSION_CODES.Q)
+        object : AudioManager.AudioRecordingCallback() {
+            override fun onRecordingConfigChanged(configs: List<AudioRecordingConfiguration>) {
+                updateSilencedState()
+            }
+        }
+    }
 
     private val audioTimestamp = AudioTimestamp()
 
@@ -70,16 +88,22 @@ internal abstract class AudioRecordSource : IAudioSourceInternal, IAudioRecordSo
          * If audio source is already running, we need to prevent reconfiguration.
          */
         audioRecord?.let {
-            if (it.state == AudioRecord.RECORDSTATE_RECORDING) {
+            if (it.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
                 throw IllegalStateException("Audio source is already running")
             } else {
-                release()
+                // Only the audio record: [release] is for the whole source (and overridden).
+                // The effects are moved to the new audio record below.
+                releaseAudioRecord()
             }
         }
 
         _minBufferSize = getMinBufferSize(config)
 
         audioRecord = buildAudioRecord(config, _minBufferSize!!).also {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                it.registerAudioRecordingCallback(Runnable::run, recordingCallback)
+            }
+
             val previousEffects = processor?.getAll() ?: emptyList()
             processor?.clear()
 
@@ -110,13 +134,39 @@ internal abstract class AudioRecordSource : IAudioSourceInternal, IAudioRecordSo
 
         processor?.setEnabled(true)
 
-        audioRecord.startRecording()
-        _isStreamingFlow.tryEmit(true)
+        stateFlow.value = SourceState.Starting
+        try {
+            audioRecord.startRecording()
+        } catch (t: Throwable) {
+            stateFlow.compareAndSet(SourceState.Starting, SourceState.Idle)
+            throw t
+        }
+        stateFlow.compareAndSet(SourceState.Starting, SourceState.Streaming)
+        // The client may be silenced from the start
+        updateSilencedState()
     }
 
     override suspend fun stopStream() {
+        stop(null)
+    }
+
+    /**
+     * Stops the source because it can't capture anymore (for example, the capture authorization
+     * has been revoked).
+     *
+     * Unlike [stopStream], the state becomes [SourceState.Interrupted] with [reason].
+     */
+    protected fun interrupt(reason: SourceState.Reason) {
+        stop(SourceState.Interrupted(reason))
+    }
+
+    /**
+     * @param interruptedState the state to set, or null for a normal stop
+     */
+    private fun stop(interruptedState: SourceState?) {
         if (!isRunning) {
             Logger.d(TAG, "Not running")
+            interruptedState?.let { stateFlow.value = it }
             return
         }
 
@@ -124,17 +174,50 @@ internal abstract class AudioRecordSource : IAudioSourceInternal, IAudioRecordSo
         audioRecord?.stop()
 
         processor?.setEnabled(false)
-        _isStreamingFlow.tryEmit(false)
+        if (interruptedState != null) {
+            stateFlow.value = interruptedState
+        } else {
+            stateFlow.setStopped()
+        }
     }
 
     override fun release() {
-        _isStreamingFlow.tryEmit(false)
+        stateFlow.setStopped()
         processor?.clear()
         processor = null
 
-        // Release audio record
-        audioRecord?.release()
+        releaseAudioRecord()
+    }
+
+    private fun releaseAudioRecord() {
+        audioRecord?.let {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                it.unregisterAudioRecordingCallback(recordingCallback)
+            }
+            it.release()
+        }
         audioRecord = null
+    }
+
+    /**
+     * Switches between [SourceState.Streaming] and [SourceState.Interrupted] with
+     * [SourceState.Reason.SILENCED]. The source keeps running (and delivers silence) in both.
+     */
+    private fun updateSilencedState() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            return
+        }
+        val isSilenced =
+            audioRecord?.activeRecordingConfiguration?.isClientSilenced ?: return
+        if (isSilenced) {
+            if (stateFlow.compareAndSet(SourceState.Streaming, SILENCED)) {
+                Logger.i(TAG, "Audio source is silenced")
+            }
+        } else {
+            if (stateFlow.compareAndSet(SILENCED, SourceState.Streaming)) {
+                Logger.i(TAG, "Audio source is not silenced anymore")
+            }
+        }
     }
 
     private fun getTimestampInUs(audioRecord: AudioRecord): Long {
@@ -213,6 +296,8 @@ internal abstract class AudioRecordSource : IAudioSourceInternal, IAudioRecordSo
 
     companion object {
         private const val TAG = "AudioRecordSource"
+
+        private val SILENCED = SourceState.Interrupted(SourceState.Reason.SILENCED)
 
         /**
          * Gets minimum buffer size for audio capture.

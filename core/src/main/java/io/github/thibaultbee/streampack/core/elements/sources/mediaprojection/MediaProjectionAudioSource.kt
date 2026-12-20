@@ -22,15 +22,15 @@ import android.media.AudioPlaybackCaptureConfiguration
 import android.media.AudioRecord
 import android.media.projection.MediaProjection
 import android.os.Build
-import android.os.Handler
-import android.os.HandlerThread
+import android.os.Process
 import androidx.annotation.RequiresApi
 import androidx.annotation.RequiresPermission
+import io.github.thibaultbee.streampack.core.elements.sources.SourceState
 import io.github.thibaultbee.streampack.core.elements.sources.audio.AudioSourceConfig
 import io.github.thibaultbee.streampack.core.elements.sources.audio.IAudioSourceInternal
 import io.github.thibaultbee.streampack.core.elements.sources.audiorecord.AudioRecordSource
 import io.github.thibaultbee.streampack.core.logger.Logger
-import kotlinx.coroutines.runBlocking
+import io.github.thibaultbee.streampack.core.pipelines.utils.HandlerThreadExecutor
 
 /**
  * The [MediaProjectionAudioSource] class is an implementation of [IAudioSourceInternal] that
@@ -42,18 +42,22 @@ import kotlinx.coroutines.runBlocking
 internal class MediaProjectionAudioSource(
     override val mediaProjection: MediaProjection,
 ) : AudioRecordSource(), IMediaProjectionSource {
-    private val callbackHandlerThread = HandlerThread("AudioProjectionThread").apply { start() }
-    private val callbackHandler = Handler(callbackHandlerThread.looper)
+    private val handlerThreadExecutor =
+        HandlerThreadExecutor(THREAD_NAME, Process.THREAD_PRIORITY_DEFAULT)
 
     private val mediaProjectionCallback = object : MediaProjection.Callback() {
         override fun onStop() {
             super.onStop()
-            Logger.i(TAG, "onStop")
+            Logger.i(TAG, "Media projection stopped")
 
-            runBlocking {
-                stopStream()
-            }
+            // The projection can't be restarted: a new authorization is needed
+            interrupt(SourceState.Reason.REVOKED)
         }
+    }
+
+    init {
+        // Registered for the source lifetime: a revocation while idle is reported too
+        mediaProjection.registerCallback(mediaProjectionCallback, handlerThreadExecutor.handler)
     }
 
     @RequiresPermission(Manifest.permission.RECORD_AUDIO)
@@ -75,36 +79,19 @@ internal class MediaProjectionAudioSource(
             .build()
     }
 
-    override suspend fun startStream() {
-        mediaProjection.registerCallback(mediaProjectionCallback, callbackHandler)
-
-        super.startStream()
-    }
-
-    override suspend fun stopStream() {
-        super.stopStream()
-
-        try {
-            mediaProjection.unregisterCallback(mediaProjectionCallback)
-        } catch (_: Exception) {
-        }
-    }
-
     override fun release() {
         super.release()
         try {
             mediaProjection.unregisterCallback(mediaProjectionCallback)
-        } catch (_: Exception) {
+        } catch (t: Throwable) {
+            Logger.w(TAG, "Failed to unregister media projection callback: $t")
         }
-        callbackHandlerThread.quitSafely()
-        try {
-            callbackHandlerThread.join()
-        } catch (e: InterruptedException) {
-            Logger.e(TAG, "Failed to join callback handler thread: $e")
-        }
+        handlerThreadExecutor.quit()
     }
 
     companion object {
         private const val TAG = "MediaProjectionAudio"
+
+        private const val THREAD_NAME = "MediaProjectionAudio"
     }
 }

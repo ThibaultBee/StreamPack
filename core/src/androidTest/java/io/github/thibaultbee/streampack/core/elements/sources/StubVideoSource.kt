@@ -70,18 +70,25 @@ abstract class StubVideoSource : IVideoSourceInternal {
     override val infoProviderFlow: StateFlow<ISourceInfoProvider> =
         MutableStateFlow(DefaultSourceInfoProvider())
 
-    final override val isStreamingFlow: StateFlow<Boolean>
-        field = MutableStateFlow(false)
+    final override val stateFlow: StateFlow<SourceState>
+        field = MutableStateFlow<SourceState>(SourceState.Idle)
 
     val configurationFlow: StateFlow<VideoSourceConfig?>
         field = MutableStateFlow<VideoSourceConfig?>(null)
 
     override suspend fun startStream() {
-        isStreamingFlow.emit(true)
+        stateFlow.value = SourceState.Streaming
     }
 
     override suspend fun stopStream() {
-        isStreamingFlow.emit(false)
+        stateFlow.setStopped()
+    }
+
+    /**
+     * Simulates an interruption (another app took the device…).
+     */
+    fun interrupt(reason: SourceState.Reason) {
+        stateFlow.value = SourceState.Interrupted(reason)
     }
 
     override suspend fun configure(config: VideoSourceConfig) {

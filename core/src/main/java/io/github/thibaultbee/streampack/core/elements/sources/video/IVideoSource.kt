@@ -20,6 +20,7 @@ import io.github.thibaultbee.streampack.core.elements.interfaces.SuspendConfigur
 import io.github.thibaultbee.streampack.core.elements.interfaces.SuspendReleasable
 import io.github.thibaultbee.streampack.core.elements.interfaces.SuspendStreamable
 import io.github.thibaultbee.streampack.core.pipelines.IVideoDispatcherProvider
+import io.github.thibaultbee.streampack.core.elements.sources.SourceState
 import kotlinx.coroutines.flow.StateFlow
 import io.github.thibaultbee.streampack.core.utils.InternalStreamPackApi
 
@@ -72,8 +73,11 @@ interface IVideoSourceInternal : IVideoSource,
     val infoProviderFlow: StateFlow<ISourceInfoProvider>
 
     /**
-     * Flow of the last streaming state.
+     * Flow of the source state.
+     *
+     * It tells why the source is not streaming, for example when another app takes the device.
+     * Whether the source streams is [SourceState.isStreaming].
      */
-    val isStreamingFlow: StateFlow<Boolean>
+    val stateFlow: StateFlow<SourceState>
 }
 

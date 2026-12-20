@@ -71,6 +71,15 @@ internal class CameraController(
     val isActiveFlow: StateFlow<Boolean>
         field = MutableStateFlow(false)
 
+    /**
+     * Why the camera device closed on its own (disconnected or in error), or null.
+     *
+     * Set before the capture session closes, so it can be read when [isActiveFlow] turns false.
+     * Reset when a new camera device is opened.
+     */
+    val throwable: Throwable?
+        get() = deviceController?.throwableFlow?.value
+
     private val fpsRange: Range<Int>
         get() = CameraUtils.getClosestFpsRange(characteristics, fps)
     private var fps: Int = 30

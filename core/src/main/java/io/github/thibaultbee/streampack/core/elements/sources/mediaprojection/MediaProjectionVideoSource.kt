@@ -21,6 +21,8 @@ import android.hardware.display.VirtualDisplay
 import android.media.projection.MediaProjection
 import android.util.Size
 import android.view.Surface
+import io.github.thibaultbee.streampack.core.elements.sources.SourceState
+import io.github.thibaultbee.streampack.core.elements.sources.setStopped
 import io.github.thibaultbee.streampack.core.elements.sources.video.DefaultSourceInfoProvider
 import io.github.thibaultbee.streampack.core.elements.sources.video.ISourceInfoProvider
 import io.github.thibaultbee.streampack.core.elements.sources.video.ISurfaceSourceInternal
@@ -40,8 +42,15 @@ import io.github.thibaultbee.streampack.core.utils.InternalStreamPackApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.runBlocking
 
+/**
+ * The [MediaProjectionVideoSource] class is an implementation of [IVideoSourceInternal] that
+ * captures the screen.
+ *
+ * @param mediaProjection The media projection
+ * @param handlerThreadExecutor The thread for the virtual display and media projection callbacks
+ * @param overrideRotation The rotation to force, or null to follow the device
+ */
 @OptIn(InternalStreamPackApi::class)
 internal class MediaProjectionVideoSource(
     private val context: Context,
@@ -58,39 +67,42 @@ internal class MediaProjectionVideoSource(
             ) as ISourceInfoProvider
         ).asStateFlow()
 
-    override val isStreamingFlow: StateFlow<Boolean>
-        field = MutableStateFlow(false)
+    override val stateFlow: StateFlow<SourceState>
+        field = MutableStateFlow<SourceState>(SourceState.Idle)
 
     private var outputSurface: Surface? = null
 
+    private val virtualDisplayLock = Any()
     private var virtualDisplay: VirtualDisplay? = null
 
-    private val virtualDisplayHandler = handlerThreadExecutor.handler
     private val virtualDisplayCallback = object : VirtualDisplay.Callback() {
         override fun onPaused() {
             super.onPaused()
-            Logger.i(TAG, "onPaused")
+            Logger.i(TAG, "Virtual display paused")
         }
 
         override fun onStopped() {
             super.onStopped()
-            Logger.i(TAG, "onStopped")
+            Logger.i(TAG, "Virtual display stopped")
 
-            runBlocking {
-                stopStream()
-            }
+            stop(null)
         }
     }
 
     private val mediaProjectionCallback = object : MediaProjection.Callback() {
         override fun onStop() {
             super.onStop()
-            Logger.i(TAG, "onStop")
+            Logger.i(TAG, "Media projection stopped")
 
-            runBlocking {
-                stopStream()
-            }
+            // The projection can't be restarted: a new authorization is needed
+            stop(SourceState.Interrupted(SourceState.Reason.REVOKED))
         }
+    }
+
+    init {
+        // Registered for the source lifetime: a revocation while idle is reported too.
+        // Since Android 14, it must be registered before creating the virtual display.
+        mediaProjection.registerCallback(mediaProjectionCallback, handlerThreadExecutor.handler)
     }
 
     override suspend fun getOutput() = outputSurface
@@ -106,34 +118,60 @@ internal class MediaProjectionVideoSource(
     override suspend fun configure(config: VideoSourceConfig) = Unit
 
     override suspend fun startStream() {
+        stateFlow.value = SourceState.Starting
+        try {
+            startStreamImpl()
+        } catch (t: Throwable) {
+            stateFlow.compareAndSet(SourceState.Starting, SourceState.Idle)
+            throw t
+        }
+        stateFlow.compareAndSet(SourceState.Starting, SourceState.Streaming)
+    }
+
+    private fun startStreamImpl() {
         val screenSize = getMediaProjectionSurfaceSize()
 
-        mediaProjection.registerCallback(mediaProjectionCallback, virtualDisplayHandler)
-        virtualDisplay = mediaProjection.createVirtualDisplay(
-            VIRTUAL_DISPLAY_NAME,
-            screenSize.width,
-            screenSize.height,
-            context.densityDpi,
-            DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-            outputSurface,
-            virtualDisplayCallback,
-            virtualDisplayHandler
-        )
-        isStreamingFlow.emit(true)
+        synchronized(virtualDisplayLock) {
+            virtualDisplay = mediaProjection.createVirtualDisplay(
+                VIRTUAL_DISPLAY_NAME,
+                screenSize.width,
+                screenSize.height,
+                context.densityDpi,
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                outputSurface,
+                virtualDisplayCallback,
+                handlerThreadExecutor.handler
+            )
+        }
     }
 
     override suspend fun stopStream() {
-        virtualDisplay?.release()
-        virtualDisplay = null
+        stop(null)
+    }
 
-        try {
-            mediaProjection.unregisterCallback(mediaProjectionCallback)
-        } catch (_: Exception) {
+    /**
+     * @param interruptedState the state to set, or null for a normal stop
+     */
+    private fun stop(interruptedState: SourceState?) {
+        synchronized(virtualDisplayLock) {
+            virtualDisplay?.release()
+            virtualDisplay = null
         }
-        isStreamingFlow.emit(false)
+
+        if (interruptedState != null) {
+            stateFlow.value = interruptedState
+        } else {
+            stateFlow.setStopped()
+        }
     }
 
     override suspend fun release() {
+        stop(null)
+        try {
+            mediaProjection.unregisterCallback(mediaProjectionCallback)
+        } catch (t: Throwable) {
+            Logger.w(TAG, "Failed to unregister media projection callback: $t")
+        }
         handlerThreadExecutor.quit()
     }
 

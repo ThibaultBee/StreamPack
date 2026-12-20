@@ -24,6 +24,7 @@ import io.github.thibaultbee.streampack.core.elements.processing.video.ISurfaceP
 import io.github.thibaultbee.streampack.core.elements.processing.video.ISurfaceProcessorInternal
 import io.github.thibaultbee.streampack.core.elements.processing.video.outputs.ISurfaceOutput
 import io.github.thibaultbee.streampack.core.elements.processing.video.outputs.SurfaceOutput
+import io.github.thibaultbee.streampack.core.elements.sources.SourceState
 import io.github.thibaultbee.streampack.core.elements.sources.camera.CameraSource
 import io.github.thibaultbee.streampack.core.elements.sources.camera.CameraSourceFactory
 import io.github.thibaultbee.streampack.core.elements.sources.video.IPreviewableSource
@@ -38,11 +39,18 @@ import io.github.thibaultbee.streampack.core.logger.Logger
 import io.github.thibaultbee.streampack.core.pipelines.IVideoDispatcherProvider
 import io.github.thibaultbee.streampack.core.pipelines.outputs.SurfaceDescriptor
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -64,6 +72,15 @@ interface IVideoInput : ISnapshotable {
      * The video source
      */
     val sourceFlow: StateFlow<IVideoSource?>
+
+    /**
+     * The state of the current video source: why it is not streaming (for example, another app
+     * took the device) and whether it can recover. [SourceState.Idle] without a source.
+     *
+     * It follows the source set with [setSource]. Updated asynchronously: it can lag a little
+     * behind [isStreamingFlow].
+     */
+    val sourceStateFlow: StateFlow<SourceState>
 
     /**
      * Mute the video stream.
@@ -132,6 +149,11 @@ internal class VideoInput(
      */
     override val sourceFlow: StateFlow<IVideoSource?> = sourceInternalFlow.asStateFlow()
 
+    @OptIn(ExperimentalCoroutinesApi::class)
+    override val sourceStateFlow: StateFlow<SourceState> = sourceInternalFlow
+        .flatMapLatest { source -> source?.stateFlow ?: flowOf(SourceState.Idle) }
+        .stateIn(coroutineScope, SharingStarted.Eagerly, SourceState.Idle)
+
     private val source: IVideoSourceInternal?
         get() = sourceInternalFlow.value
 
@@ -167,7 +189,7 @@ internal class VideoInput(
                     throw IllegalStateException("Input is released")
                 }
                 val previousVideoSource = sourceInternalFlow.value
-                val isStreaming = previousVideoSource?.isStreamingFlow?.value ?: false
+                val isStreaming = previousVideoSource?.stateFlow?.value?.isStreaming ?: false
 
                 if (videoSourceFactory.isSourceEquals(previousVideoSource)) {
                     Logger.i(TAG, "Video source is already set, skipping")
@@ -265,7 +287,7 @@ internal class VideoInput(
                 }
 
                 isStreamingJob += coroutineScope.launch {
-                    newVideoSource.isStreamingFlow.collect { isStreaming ->
+                    newVideoSource.stateFlow.map { it.isStreaming }.distinctUntilChanged().collect { isStreaming ->
                         if ((!isStreaming) && isStreamingFlow.value) {
                             Logger.i(TAG, "Video source has been stopped.")
                             try {

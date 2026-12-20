@@ -26,6 +26,8 @@ import android.util.Range
 import android.view.Surface
 import androidx.annotation.RequiresPermission
 import io.github.thibaultbee.streampack.core.elements.sources.camera.CameraException
+import io.github.thibaultbee.streampack.core.elements.sources.camera.CameraDeviceException
+import io.github.thibaultbee.streampack.core.elements.sources.camera.CameraDisconnectedException
 import io.github.thibaultbee.streampack.core.elements.sources.camera.controllers.CameraDeviceController
 import io.github.thibaultbee.streampack.core.elements.sources.camera.extensions.targetFps
 import io.github.thibaultbee.streampack.core.elements.sources.camera.sessioncompat.ICameraCaptureSessionCompat
@@ -56,30 +58,36 @@ internal object CameraUtils {
             }
 
             override fun onDisconnected(camera: CameraDevice) {
+                val exception =
+                    CameraDisconnectedException("Camera ${camera.id} has been disconnected")
                 if (continuation.isActive) {
-                    continuation.resumeWithException(RuntimeException("Camera has been disconnected"))
+                    continuation.resumeWithException(exception)
                 }
+                // Before closing: observers of the close read the cause
+                throwableFlow.tryEmit(exception)
                 isClosedFlow.tryEmit(true)
                 Logger.w(TAG, "Camera ${camera.id} has been disconnected")
                 camera.close()
             }
 
             override fun onError(camera: CameraDevice, error: Int) {
-                val exception = when (error) {
-                    ERROR_CAMERA_IN_USE -> CameraException("Camera already in use")
-                    ERROR_MAX_CAMERAS_IN_USE -> CameraException("Max cameras in use")
-                    ERROR_CAMERA_DISABLED -> CameraException("Camera has been disabled")
-                    ERROR_CAMERA_DEVICE -> CameraException("Camera device has crashed")
-                    ERROR_CAMERA_SERVICE -> CameraException("Camera service has crashed")
-                    else -> CameraException("Unknown error")
+                val message = when (error) {
+                    ERROR_CAMERA_IN_USE -> "Camera already in use"
+                    ERROR_MAX_CAMERAS_IN_USE -> "Max cameras in use"
+                    ERROR_CAMERA_DISABLED -> "Camera has been disabled"
+                    ERROR_CAMERA_DEVICE -> "Camera device has crashed"
+                    ERROR_CAMERA_SERVICE -> "Camera service has crashed"
+                    else -> "Unknown error"
                 }
+                val exception = CameraDeviceException(message, error)
                 if (continuation.isActive) {
                     continuation.resumeWithException(exception)
                 }
+                // Before closing: observers of the close read the cause
+                throwableFlow.tryEmit(exception)
                 isClosedFlow.tryEmit(true)
                 Logger.e(TAG, "Camera ${camera.id} is in error $error")
                 camera.close()
-                throwableFlow.tryEmit(exception)
             }
 
             override fun onClosed(camera: CameraDevice) {

@@ -33,7 +33,6 @@ import java.util.UUID
  * @param mediaProjection The media projection
  * @param effects The audio effects to apply
  */
-@OptIn(InternalStreamPackApi::class)
 @RequiresApi(Build.VERSION_CODES.Q)
 internal class MediaProjectionAudioSourceFactory(
     private val mediaProjection: MediaProjection,

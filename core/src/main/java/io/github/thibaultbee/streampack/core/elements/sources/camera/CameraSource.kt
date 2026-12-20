@@ -25,6 +25,8 @@ import android.util.Size
 import android.view.Surface
 import androidx.annotation.RequiresPermission
 import androidx.core.app.ActivityCompat
+import io.github.thibaultbee.streampack.core.elements.sources.SourceState
+import io.github.thibaultbee.streampack.core.elements.sources.setStopped
 import io.github.thibaultbee.streampack.core.elements.sources.camera.controllers.CameraController
 import io.github.thibaultbee.streampack.core.elements.sources.camera.extensions.cameraManager
 import io.github.thibaultbee.streampack.core.elements.sources.camera.extensions.cameras
@@ -92,8 +94,8 @@ internal class CameraSource(
     override val infoProviderFlow = MutableStateFlow(CameraInfoProvider(manager, cameraId))
 
     // States
-    override val isStreamingFlow: StateFlow<Boolean>
-        field = MutableStateFlow(false)
+    override val stateFlow: StateFlow<SourceState>
+        field = MutableStateFlow<SourceState>(SourceState.Idle)
 
     override val isPreviewingFlow: StateFlow<Boolean>
         field = MutableStateFlow(false)
@@ -109,9 +111,16 @@ internal class CameraSource(
         }
 
         coroutineScope.launch {
-            controller.isActiveFlow.collect { isAvailable ->
-                if (!isAvailable) {
-                    isStreamingFlow.emit(false)
+            controller.isActiveFlow.collect { isActive ->
+                if (!isActive) {
+                    // Set before the session closes when the camera closed on its own
+                    val cause = controller.throwable
+                    if (cause != null) {
+                        Logger.w(TAG, "Camera $cameraId stopped: ${cause.message}")
+                        stateFlow.value = cause.toSourceState()
+                    } else {
+                        stateFlow.setStopped()
+                    }
                     isPreviewingFlow.emit(false)
                 }
             }
@@ -153,7 +162,7 @@ internal class CameraSource(
 
     @RequiresPermission(Manifest.permission.CAMERA)
     override suspend fun setOutput(surface: Surface) {
-        if (isStreamingFlow.value) {
+        if (stateFlow.value.isStreaming) {
             Logger.w(TAG, "Trying to set output while streaming")
         }
         controller.addOutput(CameraSurface(STREAM_NAME, surface))
@@ -226,18 +235,26 @@ internal class CameraSource(
 
     @RequiresPermission(Manifest.permission.CAMERA)
     override suspend fun startStream() = streamMutex.withLock {
-        if (isStreamingFlow.value) {
+        if (stateFlow.value.isStreaming) {
             Logger.w(TAG, "Camera is already streaming")
             return@withLock
         }
-        controller.addTarget(STREAM_NAME)
-        isStreamingFlow.emit(true)
+        stateFlow.value = SourceState.Starting
+        try {
+            controller.addTarget(STREAM_NAME)
+        } catch (t: Throwable) {
+            val newState = if (t is CameraException) t.toSourceState() else SourceState.Idle
+            stateFlow.compareAndSet(SourceState.Starting, newState)
+            throw t
+        }
+        // The camera may have been taken meanwhile: keep that state
+        stateFlow.compareAndSet(SourceState.Starting, SourceState.Streaming)
         controller.muteVibrationAndSound()
     }
 
     @SuppressLint("MissingPermission")
     override suspend fun stopStream() = streamMutex.withLock {
-        if (!isStreamingFlow.value) {
+        if (!stateFlow.value.isStreaming) {
             Logger.w(TAG, "Camera is not streaming")
             return@withLock
         }
@@ -250,7 +267,7 @@ internal class CameraSource(
         } catch (t: Throwable) {
             Logger.w(TAG, "Failed to stop stream: $t")
         } finally {
-            isStreamingFlow.emit(false)
+            stateFlow.setStopped()
         }
     }
 

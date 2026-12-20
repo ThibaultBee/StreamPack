@@ -18,6 +18,8 @@ package io.github.thibaultbee.streampack.core.elements.sources.bitmap
 import android.graphics.Bitmap
 import android.util.Size
 import android.view.Surface
+import io.github.thibaultbee.streampack.core.elements.sources.SourceState
+import io.github.thibaultbee.streampack.core.elements.sources.setStopped
 import io.github.thibaultbee.streampack.core.elements.sources.video.AbstractPreviewableSource
 import io.github.thibaultbee.streampack.core.elements.sources.video.DefaultSourceInfoProvider
 import io.github.thibaultbee.streampack.core.elements.sources.video.ISourceInfoProvider
@@ -57,8 +59,8 @@ internal class BitmapSource(override val bitmap: Bitmap) : AbstractPreviewableSo
     private val previewExecutor = Executors.newSingleThreadScheduledExecutor()
     private var previewScheduler: Future<*>? = null
 
-    override val isStreamingFlow: StateFlow<Boolean>
-        field = MutableStateFlow(false)
+    override val stateFlow: StateFlow<SourceState>
+        field = MutableStateFlow<SourceState>(SourceState.Idle)
 
     override val isPreviewingFlow: StateFlow<Boolean>
         field = MutableStateFlow(false)
@@ -120,7 +122,7 @@ internal class BitmapSource(override val bitmap: Bitmap) : AbstractPreviewableSo
             requireNotNull(videoSourceConfig) { "Video source must be configured before starting stream" }
         requireNotNull(outputSurface) { "Output surface must be set before starting stream" }
 
-        isStreamingFlow.emit(true)
+        stateFlow.value = SourceState.Streaming
         outputScheduler = outputExecutor.scheduleWithFixedDelay(
             ::drawOutput,
             0,
@@ -131,7 +133,7 @@ internal class BitmapSource(override val bitmap: Bitmap) : AbstractPreviewableSo
 
     override suspend fun stopStream() {
         outputScheduler?.cancel(true)
-        isStreamingFlow.emit(false)
+        stateFlow.setStopped()
     }
 
     override suspend fun release() {

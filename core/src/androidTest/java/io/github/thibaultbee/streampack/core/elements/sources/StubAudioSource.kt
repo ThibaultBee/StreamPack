@@ -11,8 +11,8 @@ import java.nio.ByteBuffer
 
 @OptIn(InternalStreamPackApi::class)
 class StubAudioSource : IAudioSourceInternal {
-    override val isStreamingFlow: StateFlow<Boolean>
-        field = MutableStateFlow(false)
+    override val stateFlow: StateFlow<SourceState>
+        field = MutableStateFlow<SourceState>(SourceState.Idle)
 
     val configurationFlow: StateFlow<AudioSourceConfig?>
         field = MutableStateFlow<AudioSourceConfig?>(null)
@@ -23,11 +23,18 @@ class StubAudioSource : IAudioSourceInternal {
     }
 
     override suspend fun startStream() {
-        isStreamingFlow.value = true
+        stateFlow.value = SourceState.Streaming
     }
 
     override suspend fun stopStream() {
-        isStreamingFlow.value = false
+        stateFlow.setStopped()
+    }
+
+    /**
+     * Simulates an interruption (another app took the device…).
+     */
+    fun interrupt(reason: SourceState.Reason) {
+        stateFlow.value = SourceState.Interrupted(reason)
     }
 
     override suspend fun configure(config: AudioSourceConfig) {

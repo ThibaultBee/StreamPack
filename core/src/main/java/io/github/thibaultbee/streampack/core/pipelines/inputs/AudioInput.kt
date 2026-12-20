@@ -23,6 +23,7 @@ import io.github.thibaultbee.streampack.core.elements.interfaces.Streamable
 import io.github.thibaultbee.streampack.core.elements.processing.RawFramePullPush
 import io.github.thibaultbee.streampack.core.elements.processing.audio.AudioFrameProcessor
 import io.github.thibaultbee.streampack.core.elements.processing.audio.IAudioFrameProcessor
+import io.github.thibaultbee.streampack.core.elements.sources.SourceState
 import io.github.thibaultbee.streampack.core.elements.sources.audio.AudioSourceConfig
 import io.github.thibaultbee.streampack.core.elements.sources.audio.IAudioFrameSourceInternal
 import io.github.thibaultbee.streampack.core.elements.sources.audio.IAudioSource
@@ -35,10 +36,17 @@ import io.github.thibaultbee.streampack.core.logger.Logger
 import io.github.thibaultbee.streampack.core.pipelines.DispatcherProvider.Companion.THREAD_NAME_AUDIO_PREPROCESSING
 import io.github.thibaultbee.streampack.core.pipelines.IAudioDispatcherProvider
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -79,6 +87,15 @@ interface IAudioInput {
      * The audio source
      */
     val sourceFlow: StateFlow<IAudioSource?>
+
+    /**
+     * The state of the current audio source: why it is not streaming (for example, another app
+     * took the device) and whether it can recover. [SourceState.Idle] without a source.
+     *
+     * It follows the source set with [setSource]. Updated asynchronously: it can lag a little
+     * behind [isStreamingFlow].
+     */
+    val sourceStateFlow: StateFlow<SourceState>
 
     /**
      * Sets a new audio source.
@@ -138,6 +155,11 @@ internal class AudioInput(
      * It allows access to advanced audio settings.
      */
     override val sourceFlow: StateFlow<IAudioSource?> = sourceInternalFlow.asStateFlow()
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    override val sourceStateFlow: StateFlow<SourceState> = sourceInternalFlow
+        .flatMapLatest { source -> source?.stateFlow ?: flowOf(SourceState.Idle) }
+        .stateIn(coroutineScope, SharingStarted.Eagerly, SourceState.Idle)
 
     val frameRequestedListener: OnFrameRequestedListener
         get() {
@@ -214,7 +236,7 @@ internal class AudioInput(
                 }
 
                 val previousAudioSource = sourceInternalFlow.value
-                val isStreaming = previousAudioSource?.isStreamingFlow?.value ?: false
+                val isStreaming = previousAudioSource?.stateFlow?.value?.isStreaming ?: false
 
                 if (audioSourceFactory.isSourceEquals(previousAudioSource)) {
                     Logger.i(TAG, "Audio source is already set, skipping")
@@ -230,7 +252,7 @@ internal class AudioInput(
                 }
 
                 isStreamingJob += coroutineScope.launch {
-                    newAudioSource.isStreamingFlow.collect { isStreaming ->
+                    newAudioSource.stateFlow.map { it.isStreaming }.distinctUntilChanged().collect { isStreaming ->
                         if ((!isStreaming) && (isStreamingFlow.value || isCapturingFlow.value)) {
                             Logger.i(TAG, "Audio source has been stopped.")
                             try {
