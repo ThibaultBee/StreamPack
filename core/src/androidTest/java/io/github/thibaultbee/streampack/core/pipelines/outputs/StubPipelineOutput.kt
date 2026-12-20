@@ -27,7 +27,7 @@ import io.github.thibaultbee.streampack.core.pipelines.StreamerPipeline
 import io.github.thibaultbee.streampack.core.utils.InternalStreamPackApi
 import io.github.thibaultbee.streampack.core.utils.SurfaceUtils
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -47,20 +47,20 @@ open class StubPipelineOutput(
 
     private val mutex = Mutex()
 
-    private val _throwableFlow = MutableStateFlow<Throwable?>(null)
-    override val throwableFlow = _throwableFlow.asStateFlow()
+    final override val throwableFlow: StateFlow<Throwable?>
+        field = MutableStateFlow<Throwable?>(null)
 
-    private val _isStreamingFlow = MutableStateFlow(false)
-    override val isStreamingFlow = _isStreamingFlow.asStateFlow()
+    final override val isStreamingFlow: StateFlow<Boolean>
+        field = MutableStateFlow(false)
 
-    private val _audioFrameFlow = MutableStateFlow<RawFrame?>(null)
-    val audioFrameFlow = _audioFrameFlow.asStateFlow()
+    val audioFrameFlow: StateFlow<RawFrame?>
+        field = MutableStateFlow<RawFrame?>(null)
 
     private val surface: Surface? = if (withVideo) SurfaceUtils.createSurface(resolution) else null
     private var isSurfaceAdded = false
 
     override suspend fun queueAudioFrame(frame: RawFrame) {
-        _audioFrameFlow.emit(frame)
+        audioFrameFlow.emit(frame)
     }
 
     /**
@@ -95,7 +95,7 @@ open class StubPipelineOutput(
                     video.start()
                     video.setSurfaceEnabled(surface, true)
                 }
-                _isStreamingFlow.emit(true)
+                isStreamingFlow.emit(true)
                 Logger.i(TAG, "Stream started")
             } catch (t: Throwable) {
                 stopStreamUnsafe()
@@ -112,7 +112,7 @@ open class StubPipelineOutput(
     }
 
     private suspend fun stopStreamUnsafe() {
-        _isStreamingFlow.emit(false)
+        isStreamingFlow.emit(false)
         if (withVideo) {
             surface?.let { connection.video?.setSurfaceEnabled(it, false) }
             connection.video?.stop()
@@ -126,7 +126,7 @@ open class StubPipelineOutput(
     override suspend fun release() {
         Logger.i(TAG, "Release called")
         mutex.withLock {
-            _isStreamingFlow.emit(false)
+            isStreamingFlow.emit(false)
             connection.close()
         }
         surface?.release()
@@ -143,12 +143,12 @@ open class StubPipelineOutput(
 @OptIn(InternalStreamPackApi::class)
 class StubAudioConfigurablePipelineOutput(connection: IPipelineConnection) :
     StubPipelineOutput(connection) {
-    private val _audioCodecConfigFlow = MutableStateFlow<AudioCodecConfig?>(null)
-    val audioCodecConfigFlow = _audioCodecConfigFlow.asStateFlow()
+    val audioCodecConfigFlow: StateFlow<AudioCodecConfig?>
+        field = MutableStateFlow<AudioCodecConfig?>(null)
 
     suspend fun setAudioCodecConfig(audioCodecConfig: AudioCodecConfig) {
         requireNotNull(connection.audio).setSourceConfig(audioCodecConfig.sourceConfig)
-        _audioCodecConfigFlow.emit(audioCodecConfig)
+        audioCodecConfigFlow.emit(audioCodecConfig)
     }
 }
 
@@ -158,12 +158,12 @@ class StubAudioConfigurablePipelineOutput(connection: IPipelineConnection) :
 @OptIn(InternalStreamPackApi::class)
 class StubVideoConfigurablePipelineOutput(connection: IPipelineConnection) :
     StubPipelineOutput(connection, resolution = Size(1280, 720)) {
-    private val _videoCodecConfigFlow = MutableStateFlow<VideoCodecConfig?>(null)
-    val videoCodecConfigFlow = _videoCodecConfigFlow.asStateFlow()
+    val videoCodecConfigFlow: StateFlow<VideoCodecConfig?>
+        field = MutableStateFlow<VideoCodecConfig?>(null)
 
     suspend fun setVideoCodecConfig(videoCodecConfig: VideoCodecConfig) {
         requireNotNull(connection.video).setSourceConfig(videoCodecConfig.sourceConfig)
-        _videoCodecConfigFlow.emit(videoCodecConfig)
+        videoCodecConfigFlow.emit(videoCodecConfig)
     }
 }
 

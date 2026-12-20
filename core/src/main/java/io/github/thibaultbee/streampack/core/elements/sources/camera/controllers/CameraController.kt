@@ -34,7 +34,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -68,8 +68,8 @@ internal class CameraController(
 
     private val outputs = mutableMapOf<String, CameraSurface>()
 
-    private val _isActiveFlow = MutableStateFlow(false)
-    val isActiveFlow = _isActiveFlow.asStateFlow()
+    val isActiveFlow: StateFlow<Boolean>
+        field = MutableStateFlow(false)
 
     private val fpsRange: Range<Int>
         get() = CameraUtils.getClosestFpsRange(characteristics, fps)
@@ -208,7 +208,7 @@ internal class CameraController(
                         Logger.d(TAG, "Session controller recreated")
                     }
                 } catch (t: Throwable) {
-                    _isActiveFlow.tryEmit(false)
+                    isActiveFlow.tryEmit(false)
                     throw t
                 }
             }
@@ -223,7 +223,7 @@ internal class CameraController(
 
         isActiveJob = coroutineScope.launch {
             sessionController.isClosedFlow.collect {
-                _isActiveFlow.emit(!it)
+                isActiveFlow.emit(!it)
             }
         }
 

@@ -81,8 +81,8 @@ sealed class FlvEndpoint(
     private var startUpTimestamp = INVALID_TIMESTAMP
     private val timestampMutex = Mutex()
 
-    private val _isOpenFlow = MutableStateFlow(false)
-    override val isOpenFlow: StateFlow<Boolean> = _isOpenFlow.asStateFlow()
+    final override val isOpenFlow: StateFlow<Boolean>
+        field = MutableStateFlow(false)
 
     override val throwableFlow: StateFlow<Throwable?> = MutableStateFlow(null).asStateFlow()
 
@@ -116,7 +116,7 @@ sealed class FlvEndpoint(
                 return
             }
             flvMuxer = openImpl(descriptor)
-            _isOpenFlow.emit(true)
+            isOpenFlow.emit(true)
         }
     }
 
@@ -187,7 +187,7 @@ sealed class FlvEndpoint(
             try {
                 flvMuxer?.close()
             } finally {
-                _isOpenFlow.emit(false)
+                isOpenFlow.emit(false)
                 flvMuxer = null
             }
         }

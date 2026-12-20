@@ -64,7 +64,6 @@ import kotlinx.coroutines.channels.consumeEach
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterNotNull
@@ -218,13 +217,13 @@ internal class EncodingPipelineOutput(
         }
     }
 
-    private val _throwableFlow = MutableStateFlow<Throwable?>(null)
-    override val throwableFlow = _throwableFlow.asStateFlow()
+    override val throwableFlow: StateFlow<Throwable?>
+        field = MutableStateFlow<Throwable?>(null)
 
     override val isOpenFlow: StateFlow<Boolean> = endpointInternal.isOpenFlow
 
-    private val _isStreamingFlow = MutableStateFlow(false)
-    override val isStreamingFlow = _isStreamingFlow.asStateFlow()
+    override val isStreamingFlow: StateFlow<Boolean>
+        field = MutableStateFlow(false)
 
     /**
      * Manages error on stream.
@@ -241,7 +240,7 @@ internal class EncodingPipelineOutput(
             Logger.e(TAG, "onStreamError: Can't stop stream", t)
         } finally {
             Logger.e(TAG, "onStreamError: ${t.message}", t)
-            _throwableFlow.tryEmit(t)
+            throwableFlow.tryEmit(t)
         }
     }
 
@@ -328,13 +327,13 @@ internal class EncodingPipelineOutput(
 
         coroutineScope.launch {
             endpointInternal.throwableFlow.filterNotNull().collect { throwable ->
-                _throwableFlow.tryEmit(throwable)
+                throwableFlow.tryEmit(throwable)
             }
         }
     }
 
-    private val _audioCodecConfigFlow = MutableStateFlow<AudioCodecConfig?>(null)
-    override val audioCodecConfigFlow = _audioCodecConfigFlow.asStateFlow()
+    override val audioCodecConfigFlow: StateFlow<AudioCodecConfig?>
+        field = MutableStateFlow<AudioCodecConfig?>(null)
 
     private val audioCodecConfig: AudioCodecConfig?
         get() = audioCodecConfigFlow.value
@@ -359,10 +358,10 @@ internal class EncodingPipelineOutput(
 
         try {
             applyAudioCodecConfig(audioCodecConfig)
-            _audioCodecConfigFlow.emit(audioCodecConfig)
+            audioCodecConfigFlow.emit(audioCodecConfig)
         } catch (t: Throwable) {
             withContext(NonCancellable) {
-                _audioCodecConfigFlow.emit(null)
+                audioCodecConfigFlow.emit(null)
                 try {
                     connection.audio?.setSourceConfig(null)
                 } catch (t2: Throwable) {
@@ -428,7 +427,7 @@ internal class EncodingPipelineOutput(
             require(!isStreaming) { "Can't invalidate audio configuration while streaming" }
 
             withContext(NonCancellable) {
-                _audioCodecConfigFlow.emit(null)
+                audioCodecConfigFlow.emit(null)
                 try {
                     connection.audio?.setSourceConfig(null)
                 } catch (t: Throwable) {
@@ -475,8 +474,8 @@ internal class EncodingPipelineOutput(
     }
 
 
-    private val _videoCodecConfigFlow = MutableStateFlow<VideoCodecConfig?>(null)
-    override val videoCodecConfigFlow = _videoCodecConfigFlow.asStateFlow()
+    override val videoCodecConfigFlow: StateFlow<VideoCodecConfig?>
+        field = MutableStateFlow<VideoCodecConfig?>(null)
 
     private val videoCodecConfig: VideoCodecConfig?
         get() = videoCodecConfigFlow.value
@@ -501,10 +500,10 @@ internal class EncodingPipelineOutput(
 
         try {
             applyVideoCodecConfig(videoCodecConfig)
-            _videoCodecConfigFlow.emit(videoCodecConfig)
+            videoCodecConfigFlow.emit(videoCodecConfig)
         } catch (t: Throwable) {
             withContext(NonCancellable) {
-                _videoCodecConfigFlow.emit(null)
+                videoCodecConfigFlow.emit(null)
                 try {
                     connection.video?.setSourceConfig(null)
                 } catch (t2: Throwable) {
@@ -652,7 +651,7 @@ internal class EncodingPipelineOutput(
             require(!isStreaming) { "Can't invalidate video configuration while streaming" }
 
             withContext(NonCancellable) {
-                _videoCodecConfigFlow.emit(null)
+                videoCodecConfigFlow.emit(null)
                 try {
                     connection.video?.setSourceConfig(null)
                 } catch (t: Throwable) {
@@ -713,7 +712,7 @@ internal class EncodingPipelineOutput(
      * @see [stopStream]
      */
     private suspend fun startStreamUnsafe() {
-        if (_isStreamingFlow.value) {
+        if (isStreamingFlow.value) {
             Logger.i(TAG, "Stream is already running")
             return
         }
@@ -794,7 +793,7 @@ internal class EncodingPipelineOutput(
                 requireNotNull(connection.video).setSurfaceEnabled(surface.surface, true)
             }
 
-            _isStreamingFlow.emit(true)
+            isStreamingFlow.emit(true)
         } catch (t: Throwable) {
             withContext(NonCancellable) {
                 stopStreamUnsafe()
@@ -868,12 +867,12 @@ internal class EncodingPipelineOutput(
      * @see [stopStream]
      */
     private suspend fun stopStreamUnsafe() {
-        if (!_isStreamingFlow.value) {
+        if (!isStreamingFlow.value) {
             Logger.i(TAG, "Stream is already stopped")
             return
         }
 
-        _isStreamingFlow.emit(false)
+        isStreamingFlow.emit(false)
 
         /**
          * Stops drawing into the encoder surface before the encoder is flushed. It returns once
@@ -994,7 +993,7 @@ internal class EncodingPipelineOutput(
     }
 
     private suspend fun releaseUnsafe() = withContext(NonCancellable) {
-        _isStreamingFlow.emit(false)
+        isStreamingFlow.emit(false)
 
         /**
          * Disconnects from the pipeline first: it removes the encoder surface (and waits for the

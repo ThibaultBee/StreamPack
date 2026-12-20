@@ -152,11 +152,11 @@ internal class AudioInput(
     /**
      * Whether the audio input is streaming.
      */
-    private val _isStreamingFlow = MutableStateFlow(false)
-    override val isStreamingFlow = _isStreamingFlow.asStateFlow()
+    override val isStreamingFlow: StateFlow<Boolean>
+        field = MutableStateFlow(false)
 
-    private val _isCapturingFlow = MutableStateFlow(false)
-    override val isCapturingFlow = _isCapturingFlow.asStateFlow()
+    override val isCapturingFlow: StateFlow<Boolean>
+        field = MutableStateFlow(false)
 
     // PROCESSOR
     private val bufferPool = ByteBufferPool(true)
@@ -170,7 +170,7 @@ internal class AudioInput(
         PushAudioPort(
             processorInternal,
             { frame ->
-                if (_isStreamingFlow.value) {
+                if (isStreamingFlow.value) {
                     config.onFrame(frame)
                 } else {
                     frame.close()
@@ -184,12 +184,12 @@ internal class AudioInput(
     }
 
     // CONFIG
-    private val _sourceConfigFlow = MutableStateFlow<AudioSourceConfig?>(null)
 
     /**
      * The audio source configuration.
      */
-    val sourceConfigFlow = _sourceConfigFlow.asStateFlow()
+    val sourceConfigFlow: StateFlow<AudioSourceConfig?>
+        field = MutableStateFlow<AudioSourceConfig?>(null)
 
     private val sourceConfig: AudioSourceConfig?
         get() = sourceConfigFlow.value
@@ -294,9 +294,9 @@ internal class AudioInput(
                         TAG,
                         "setAudioSourceConfig: Audio source is not set yet"
                     )
-                    _sourceConfigFlow.emit(newAudioSourceConfig)
+                    sourceConfigFlow.emit(newAudioSourceConfig)
                 } catch (t: Throwable) {
-                    _sourceConfigFlow.emit(null)
+                    sourceConfigFlow.emit(null)
                     throw t
                 }
             }
@@ -325,7 +325,7 @@ internal class AudioInput(
                     return@withContext
                 }
                 start("startStream")
-                _isStreamingFlow.emit(true)
+                isStreamingFlow.emit(true)
             }
         }
     }
@@ -347,7 +347,7 @@ internal class AudioInput(
                     return@withContext
                 }
                 start("startCapture")
-                _isCapturingFlow.emit(true)
+                isCapturingFlow.emit(true)
             }
         }
     }
@@ -388,7 +388,7 @@ internal class AudioInput(
                     Logger.w(TAG, "Stream is already stopped")
                     return@withContext
                 }
-                _isStreamingFlow.emit(false)
+                isStreamingFlow.emit(false)
                 if (isCapturingFlow.value) {
                     Logger.w(TAG, "Stopping capture before stopping stream")
                     return@withContext
@@ -414,7 +414,7 @@ internal class AudioInput(
                     Logger.w(TAG, "Capture is already stopped")
                     return@withContext
                 }
-                _isCapturingFlow.emit(false)
+                isCapturingFlow.emit(false)
                 if (isStreamingFlow.value) {
                     Logger.w(TAG, "Stopping stream before stopping capture")
                     return@withContext
@@ -451,7 +451,7 @@ internal class AudioInput(
 
         withContext(dispatcherProvider.default) {
             sourceMutex.withLock {
-                _isStreamingFlow.emit(false)
+                isStreamingFlow.emit(false)
                 try {
                     port.removeInput()
                 } catch (t: Throwable) {

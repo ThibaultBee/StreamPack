@@ -38,6 +38,7 @@ import io.github.thibaultbee.streampack.core.logger.Logger
 import io.github.thibaultbee.streampack.core.pipelines.utils.HandlerThreadExecutor
 import io.github.thibaultbee.streampack.core.utils.InternalStreamPackApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.runBlocking
 
@@ -57,8 +58,8 @@ internal class MediaProjectionVideoSource(
             ) as ISourceInfoProvider
         ).asStateFlow()
 
-    private val _isStreamingFlow = MutableStateFlow(false)
-    override val isStreamingFlow = _isStreamingFlow.asStateFlow()
+    override val isStreamingFlow: StateFlow<Boolean>
+        field = MutableStateFlow(false)
 
     private var outputSurface: Surface? = null
 
@@ -118,7 +119,7 @@ internal class MediaProjectionVideoSource(
             virtualDisplayCallback,
             virtualDisplayHandler
         )
-        _isStreamingFlow.emit(true)
+        isStreamingFlow.emit(true)
     }
 
     override suspend fun stopStream() {
@@ -129,7 +130,7 @@ internal class MediaProjectionVideoSource(
             mediaProjection.unregisterCallback(mediaProjectionCallback)
         } catch (_: Exception) {
         }
-        _isStreamingFlow.emit(false)
+        isStreamingFlow.emit(false)
     }
 
     override suspend fun release() {

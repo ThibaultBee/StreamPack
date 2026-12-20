@@ -20,19 +20,19 @@ import io.github.thibaultbee.streampack.core.elements.endpoints.composites.data.
 import io.github.thibaultbee.streampack.core.elements.endpoints.MediaSinkType
 import io.github.thibaultbee.streampack.core.logger.Logger
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.StateFlow
 
 /**
  * A fake endpoint for test purpose.
  */
 class FakeSink(override val supportedSinkTypes: List<MediaSinkType> = MediaSinkType.entries) :
     AbstractSink() {
-    private val _isOpenFlow = MutableStateFlow(false)
-    override val isOpenFlow = _isOpenFlow.asStateFlow()
+    override val isOpenFlow: StateFlow<Boolean>
+        field = MutableStateFlow(false)
 
     override suspend fun openImpl(mediaDescriptor: MediaDescriptor) {
         Logger.d(TAG, "open called: $mediaDescriptor")
-        _isOpenFlow.emit(true)
+        isOpenFlow.emit(true)
     }
 
     override fun configure(config: SinkConfiguration) {
@@ -54,7 +54,7 @@ class FakeSink(override val supportedSinkTypes: List<MediaSinkType> = MediaSinkT
 
     override suspend fun close() {
         Logger.d(TAG, "close called")
-        _isOpenFlow.emit(false)
+        isOpenFlow.emit(false)
     }
 
     companion object {

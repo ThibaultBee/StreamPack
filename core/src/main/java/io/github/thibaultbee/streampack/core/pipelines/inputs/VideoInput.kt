@@ -136,12 +136,12 @@ internal class VideoInput(
         get() = sourceInternalFlow.value
 
     // CONFIG
-    private val _sourceConfigFlow = MutableStateFlow<VideoSourceConfig?>(null)
 
     /**
      * The video source configuration.
      */
-    val sourceConfigFlow = _sourceConfigFlow.asStateFlow()
+    val sourceConfigFlow: StateFlow<VideoSourceConfig?>
+        field = MutableStateFlow<VideoSourceConfig?>(null)
 
     private val sourceConfig: VideoSourceConfig?
         get() = sourceConfigFlow.value
@@ -153,8 +153,8 @@ internal class VideoInput(
     /**
      * Whether the video input is streaming.
      */
-    private val _isStreamingFlow = MutableStateFlow(false)
-    override val isStreamingFlow = _isStreamingFlow.asStateFlow()
+    override val isStreamingFlow: StateFlow<Boolean>
+        field = MutableStateFlow(false)
 
     override suspend fun setSource(videoSourceFactory: IVideoSource.Factory) {
         if (isReleaseRequested.get()) {
@@ -339,9 +339,9 @@ internal class VideoInput(
                         sourceConfig,
                         newVideoSourceConfig
                     )
-                    _sourceConfigFlow.emit(newVideoSourceConfig)
+                    sourceConfigFlow.emit(newVideoSourceConfig)
                 } catch (t: Throwable) {
-                    _sourceConfigFlow.emit(null)
+                    sourceConfigFlow.emit(null)
                     throw t
                 }
             }
@@ -649,7 +649,7 @@ internal class VideoInput(
         withContext(dispatcherProvider.default) {
             sourceMutex.withLock {
                 startStreamUnsafe()
-                _isStreamingFlow.emit(true)
+                isStreamingFlow.emit(true)
             }
         }
     }
@@ -684,7 +684,7 @@ internal class VideoInput(
                     Logger.w(TAG, "Input is released")
                     return@withContext
                 }
-                _isStreamingFlow.emit(false)
+                isStreamingFlow.emit(false)
                 stopStreamUnsafe()
             }
         }
@@ -709,7 +709,7 @@ internal class VideoInput(
 
         withContext(dispatcherProvider.default) {
             sourceMutex.withLock {
-                _isStreamingFlow.emit(false)
+                isStreamingFlow.emit(false)
                 try {
                     releaseSurfaceProcessor()
                 } catch (t: Throwable) {

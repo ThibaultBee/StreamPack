@@ -40,7 +40,7 @@ import io.github.thibaultbee.streampack.core.logger.Logger
 import io.github.thibaultbee.streampack.core.utils.InternalStreamPackApi
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -92,11 +92,11 @@ internal class CameraSource(
     override val infoProviderFlow = MutableStateFlow(CameraInfoProvider(manager, cameraId))
 
     // States
-    private val _isStreamingFlow = MutableStateFlow(false)
-    override val isStreamingFlow = _isStreamingFlow.asStateFlow()
+    override val isStreamingFlow: StateFlow<Boolean>
+        field = MutableStateFlow(false)
 
-    private val _isPreviewingFlow = MutableStateFlow(false)
-    override val isPreviewingFlow = _isPreviewingFlow.asStateFlow()
+    override val isPreviewingFlow: StateFlow<Boolean>
+        field = MutableStateFlow(false)
 
     private val streamMutex = Mutex()
 
@@ -111,8 +111,8 @@ internal class CameraSource(
         coroutineScope.launch {
             controller.isActiveFlow.collect { isAvailable ->
                 if (!isAvailable) {
-                    _isStreamingFlow.emit(false)
-                    _isPreviewingFlow.emit(false)
+                    isStreamingFlow.emit(false)
+                    isPreviewingFlow.emit(false)
                 }
             }
         }
@@ -200,7 +200,7 @@ internal class CameraSource(
                 Logger.w(TAG, "Camera is already previewing")
             }
             controller.addTarget(PREVIEW_NAME)
-            _isPreviewingFlow.emit(true)
+            isPreviewingFlow.emit(true)
         }
     }
 
@@ -219,7 +219,7 @@ internal class CameraSource(
             } catch (t: Throwable) {
                 Logger.w(TAG, "Failed to stop preview: $t")
             } finally {
-                _isPreviewingFlow.emit(false)
+                isPreviewingFlow.emit(false)
             }
         }
     }
@@ -231,7 +231,7 @@ internal class CameraSource(
             return@withLock
         }
         controller.addTarget(STREAM_NAME)
-        _isStreamingFlow.emit(true)
+        isStreamingFlow.emit(true)
         controller.muteVibrationAndSound()
     }
 
@@ -250,7 +250,7 @@ internal class CameraSource(
         } catch (t: Throwable) {
             Logger.w(TAG, "Failed to stop stream: $t")
         } finally {
-            _isStreamingFlow.emit(false)
+            isStreamingFlow.emit(false)
         }
     }
 

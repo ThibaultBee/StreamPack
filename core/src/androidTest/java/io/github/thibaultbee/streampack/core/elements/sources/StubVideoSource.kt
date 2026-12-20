@@ -14,7 +14,6 @@ import io.github.thibaultbee.streampack.core.pipelines.IVideoDispatcherProvider
 import io.github.thibaultbee.streampack.core.utils.InternalStreamPackApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import java.nio.ByteBuffer
 
 @OptIn(InternalStreamPackApi::class)
@@ -71,22 +70,22 @@ abstract class StubVideoSource : IVideoSourceInternal {
     override val infoProviderFlow: StateFlow<ISourceInfoProvider> =
         MutableStateFlow(DefaultSourceInfoProvider())
 
-    private val _isStreamingFlow = MutableStateFlow(false)
-    override val isStreamingFlow = _isStreamingFlow.asStateFlow()
+    final override val isStreamingFlow: StateFlow<Boolean>
+        field = MutableStateFlow(false)
 
-    private val _configurationFlow = MutableStateFlow<VideoSourceConfig?>(null)
-    val configurationFlow = _configurationFlow.asStateFlow()
+    val configurationFlow: StateFlow<VideoSourceConfig?>
+        field = MutableStateFlow<VideoSourceConfig?>(null)
 
     override suspend fun startStream() {
-        _isStreamingFlow.emit(true)
+        isStreamingFlow.emit(true)
     }
 
     override suspend fun stopStream() {
-        _isStreamingFlow.emit(false)
+        isStreamingFlow.emit(false)
     }
 
     override suspend fun configure(config: VideoSourceConfig) {
-        _configurationFlow.value = config
+        configurationFlow.value = config
     }
 
     override suspend fun release() = Unit

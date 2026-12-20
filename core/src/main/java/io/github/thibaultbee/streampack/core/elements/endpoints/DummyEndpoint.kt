@@ -30,11 +30,11 @@ import kotlinx.coroutines.flow.asStateFlow
  */
 @OptIn(InternalStreamPackApi::class)
 class DummyEndpoint : IEndpointInternal {
-    private val _isOpenFlow = MutableStateFlow(false)
-    override val isOpenFlow = _isOpenFlow.asStateFlow()
+    override val isOpenFlow: StateFlow<Boolean>
+        field = MutableStateFlow(false)
 
-    private val _isStreamingFlow = MutableStateFlow(false)
-    val isStreamingFlow = _isStreamingFlow.asStateFlow()
+    val isStreamingFlow: StateFlow<Boolean>
+        field = MutableStateFlow(false)
 
     override val info: IEndpoint.IEndpointInfo
         get() = TODO("Not yet implemented")
@@ -46,11 +46,11 @@ class DummyEndpoint : IEndpointInternal {
     override val throwableFlow: StateFlow<Throwable?> = MutableStateFlow(null).asStateFlow()
 
     override suspend fun open(descriptor: MediaDescriptor) {
-        _isOpenFlow.emit(true)
+        isOpenFlow.emit(true)
     }
 
     override suspend fun close() {
-        _isOpenFlow.emit(false)
+        isOpenFlow.emit(false)
     }
 
     override suspend fun write(frame: Frame, streamPid: Int) {
@@ -66,11 +66,11 @@ class DummyEndpoint : IEndpointInternal {
     }
 
     override suspend fun startStream() {
-        _isStreamingFlow.emit(true)
+        isStreamingFlow.emit(true)
     }
 
     override suspend fun stopStream() {
-        _isStreamingFlow.emit(false)
+        isStreamingFlow.emit(false)
     }
 }
 

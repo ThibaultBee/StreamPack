@@ -6,16 +6,16 @@ import io.github.thibaultbee.streampack.core.elements.sources.audio.IAudioSource
 import io.github.thibaultbee.streampack.core.elements.sources.audio.IAudioSourceInternal
 import io.github.thibaultbee.streampack.core.utils.InternalStreamPackApi
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import java.nio.ByteBuffer
 
 @OptIn(InternalStreamPackApi::class)
 class StubAudioSource : IAudioSourceInternal {
-    private val _isStreamingFlow = MutableStateFlow(false)
-    override val isStreamingFlow = _isStreamingFlow.asStateFlow()
+    override val isStreamingFlow: StateFlow<Boolean>
+        field = MutableStateFlow(false)
 
-    private val _configurationFlow = MutableStateFlow<AudioSourceConfig?>(null)
-    val configurationFlow = _configurationFlow.asStateFlow()
+    val configurationFlow: StateFlow<AudioSourceConfig?>
+        field = MutableStateFlow<AudioSourceConfig?>(null)
 
     override val minBufferSize = 0
     override fun fillAudioFrame(buffer: ByteBuffer): Long {
@@ -23,15 +23,15 @@ class StubAudioSource : IAudioSourceInternal {
     }
 
     override suspend fun startStream() {
-        _isStreamingFlow.value = true
+        isStreamingFlow.value = true
     }
 
     override suspend fun stopStream() {
-        _isStreamingFlow.value = false
+        isStreamingFlow.value = false
     }
 
     override suspend fun configure(config: AudioSourceConfig) {
-        _configurationFlow.value = config
+        configurationFlow.value = config
     }
 
 

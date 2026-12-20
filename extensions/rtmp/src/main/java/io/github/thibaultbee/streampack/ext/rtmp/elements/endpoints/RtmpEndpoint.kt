@@ -51,7 +51,6 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -131,15 +130,15 @@ class RtmpEndpoint internal constructor(
     override val metrics: RtmpEndpointMetrics
         get() = RtmpEndpointMetrics(rtmpRawMetrics)
 
-    private val _isOpenFlow = MutableStateFlow(false)
-    override val isOpenFlow = _isOpenFlow.asStateFlow()
+    override val isOpenFlow: StateFlow<Boolean>
+        field = MutableStateFlow(false)
 
     override val info: IEndpoint.IEndpointInfo = EndpointInfo(FlvMuxerInfo)
 
     override fun getInfo(type: MediaDescriptor.Type) = EndpointInfo(FlvMuxerInfo)
 
-    private val _throwableFlow = MutableStateFlow<Throwable?>(null)
-    override val throwableFlow: StateFlow<Throwable?> = _throwableFlow.asStateFlow()
+    override val throwableFlow: StateFlow<Throwable?>
+        field = MutableStateFlow<Throwable?>(null)
 
     init {
         coroutineScope.launch {
@@ -180,7 +179,7 @@ class RtmpEndpoint internal constructor(
 
                 resetMetrics()
                 // Don't keep the error of a previous connection
-                _throwableFlow.value = null
+                throwableFlow.value = null
                 val client = if (descriptor.connectInfo != null) {
                     connectionBuilder.connect(
                         descriptor.uri.toString(),
@@ -190,19 +189,19 @@ class RtmpEndpoint internal constructor(
                     connectionBuilder.connect(descriptor.uri.toString())
                 }
                 rtmpClient = client.apply {
-                    _isOpenFlow.emit(true)
+                    isOpenFlow.emit(true)
 
                     socketContext.invokeOnCompletion { throwable ->
                         rtmpClient = null
 
                         _isStreamingFlow.value = false
-                        _isOpenFlow.tryEmit(false)
+                        isOpenFlow.tryEmit(false)
                         if (throwable != null) {
                             Logger.e(TAG, "RTMP connection closed with error: $throwable")
                             if (throwable !is EOFException) {
-                                _throwableFlow.tryEmit(ClosedException(throwable))
+                                throwableFlow.tryEmit(ClosedException(throwable))
                             } else {
-                                _throwableFlow.tryEmit(
+                                throwableFlow.tryEmit(
                                     ClosedException(
                                         "Connection lost",
                                         IOException(throwable)
@@ -267,7 +266,7 @@ class RtmpEndpoint internal constructor(
     override suspend fun write(
         frame: Frame, streamPid: Int
     ) {
-        if (!_isOpenFlow.value || !_isStreamingFlow.value) {
+        if (!isOpenFlow.value || !_isStreamingFlow.value) {
             frame.close()
             return
         }

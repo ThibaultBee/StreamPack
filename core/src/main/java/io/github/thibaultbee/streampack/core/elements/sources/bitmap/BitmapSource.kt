@@ -27,6 +27,7 @@ import io.github.thibaultbee.streampack.core.elements.sources.video.VideoSourceC
 import io.github.thibaultbee.streampack.core.elements.utils.time.Timebase
 import io.github.thibaultbee.streampack.core.utils.InternalStreamPackApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
@@ -56,11 +57,11 @@ internal class BitmapSource(override val bitmap: Bitmap) : AbstractPreviewableSo
     private val previewExecutor = Executors.newSingleThreadScheduledExecutor()
     private var previewScheduler: Future<*>? = null
 
-    private val _isStreamingFlow = MutableStateFlow(false)
-    override val isStreamingFlow = _isStreamingFlow.asStateFlow()
+    override val isStreamingFlow: StateFlow<Boolean>
+        field = MutableStateFlow(false)
 
-    private val _isPreviewingFlow = MutableStateFlow(false)
-    override val isPreviewingFlow = _isPreviewingFlow.asStateFlow()
+    override val isPreviewingFlow: StateFlow<Boolean>
+        field = MutableStateFlow(false)
 
     /**
      * Gets the size of the bitmap.
@@ -78,7 +79,7 @@ internal class BitmapSource(override val bitmap: Bitmap) : AbstractPreviewableSo
     override suspend fun startPreview() {
         requireNotNull(previewSurface) { "Preview surface must be set before starting preview" }
 
-        _isPreviewingFlow.emit(true)
+        isPreviewingFlow.emit(true)
         previewScheduler = previewExecutor.scheduleWithFixedDelay(
             ::drawPreview,
             0,
@@ -89,7 +90,7 @@ internal class BitmapSource(override val bitmap: Bitmap) : AbstractPreviewableSo
 
     override suspend fun stopPreview() {
         previewScheduler?.cancel(true)
-        _isPreviewingFlow.emit(false)
+        isPreviewingFlow.emit(false)
     }
 
     override suspend fun resetPreviewImpl() {
@@ -119,7 +120,7 @@ internal class BitmapSource(override val bitmap: Bitmap) : AbstractPreviewableSo
             requireNotNull(videoSourceConfig) { "Video source must be configured before starting stream" }
         requireNotNull(outputSurface) { "Output surface must be set before starting stream" }
 
-        _isStreamingFlow.emit(true)
+        isStreamingFlow.emit(true)
         outputScheduler = outputExecutor.scheduleWithFixedDelay(
             ::drawOutput,
             0,
@@ -130,7 +131,7 @@ internal class BitmapSource(override val bitmap: Bitmap) : AbstractPreviewableSo
 
     override suspend fun stopStream() {
         outputScheduler?.cancel(true)
-        _isStreamingFlow.emit(false)
+        isStreamingFlow.emit(false)
     }
 
     override suspend fun release() {

@@ -37,7 +37,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
@@ -74,8 +73,8 @@ open class StreamerPipeline(
     private val coroutineScope = CoroutineScope(dispatcherProvider.default)
     private val isReleaseRequested = AtomicBoolean(false)
 
-    private val _throwableFlow = MutableStateFlow<Throwable?>(null)
-    override val throwableFlow = _throwableFlow.asStateFlow()
+    final override val throwableFlow: StateFlow<Throwable?>
+        field = MutableStateFlow<Throwable?>(null)
 
     // INPUTS
     private val audioConsumers = if (withAudio) {
@@ -100,14 +99,13 @@ open class StreamerPipeline(
     override val videoInput: IVideoInput
         get() = requireNotNull(videoConsumers?.input) { "Video input is not available" }
 
-    private val _isStreamingFlow = MutableStateFlow(false)
-
     /**
      * State flow of the streaming state.
      *
      * It is true if a least one input (audio or video) is streaming.
      */
-    override val isStreamingFlow: StateFlow<Boolean> = _isStreamingFlow.asStateFlow()
+    final override val isStreamingFlow: StateFlow<Boolean>
+        field = MutableStateFlow(false)
 
     /**
      * Called by the consumers when one of them has started an input, or when the last one has
@@ -116,7 +114,7 @@ open class StreamerPipeline(
     private fun onInputRunningChanged(isRunning: Boolean) {
         val isAudioInputStreaming = audioConsumers?.input?.isStreamingFlow?.value == true
         val isVideoInputStreaming = videoConsumers?.input?.isStreamingFlow?.value == true
-        _isStreamingFlow.value = isRunning || isAudioInputStreaming || isVideoInputStreaming
+        isStreamingFlow.value = isRunning || isAudioInputStreaming || isVideoInputStreaming
     }
 
     // OUTPUTS
@@ -151,7 +149,7 @@ open class StreamerPipeline(
                             stopStreamOutputs(outputs.filter { !it.withAudio && it.isStreaming })
                         } else {
                             Logger.i(TAG, "Video input is stopped: stopping all outputs")
-                            _isStreamingFlow.emit(false)
+                            isStreamingFlow.emit(false)
                             stopStreamOutputs(outputs.filter { it.isStreaming })
                         }
                     }
@@ -179,7 +177,7 @@ open class StreamerPipeline(
                             stopStreamOutputs(outputs.filter { !it.withVideo && it.isStreaming })
                         } else {
                             Logger.i(TAG, "Audio input is stopped: stopping all outputs")
-                            _isStreamingFlow.emit(false)
+                            isStreamingFlow.emit(false)
                             stopStreamOutputs(outputs.filter { it.isStreaming })
                         }
                     }
@@ -297,7 +295,7 @@ open class StreamerPipeline(
                 Logger.w(TAG, "stopStream: Can't stop video input: ${t.message}")
             }
         } finally {
-            _isStreamingFlow.emit(false)
+            isStreamingFlow.emit(false)
         }
     }
 
