@@ -25,7 +25,6 @@ import io.github.thibaultbee.streampack.core.streamer.single.utils.SingleStreame
 import io.github.thibaultbee.streampack.core.streamers.single.AudioOnlySingleStreamer
 import io.github.thibaultbee.streampack.core.utils.DeviceTest
 import io.github.thibaultbee.streampack.core.utils.FileUtils
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Test
@@ -36,8 +35,8 @@ import org.junit.runners.Parameterized
 class AudioOnlySingleStreamerStateTest(private val descriptor: MediaDescriptor) :
     DeviceTest(withCamera = false) {
     private val streamer by lazy {
-        runBlocking {
-            AudioOnlySingleStreamer(context, MicrophoneSourceFactory())
+        AudioOnlySingleStreamer(context) {
+            setAudioSource(MicrophoneSourceFactory())
         }
     }
 

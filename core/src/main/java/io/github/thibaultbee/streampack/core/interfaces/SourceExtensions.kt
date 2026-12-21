@@ -158,6 +158,7 @@ val IWithVideoSource.isPreviewable: Boolean
  * @throws [IllegalStateException] if the video source is not previewable
  */
 suspend fun IWithVideoSource.setPreview(surface: Surface) {
+    (this as? IStreamer)?.awaitInitialized()
     (videoInput.sourceFlow.value as? IPreviewableSource)?.setPreview(surface)
         ?: throw IllegalStateException("Video source is not previewable")
 }
@@ -195,6 +196,7 @@ suspend fun IWithVideoSource.setPreview(textureView: TextureView) =
  * @throws [IllegalStateException] if the video source is not previewable
  */
 suspend fun IWithVideoSource.startPreview() {
+    (this as? IStreamer)?.awaitInitialized()
     (videoInput.sourceFlow.value as? IPreviewableSource)?.startPreview()
         ?: throw IllegalStateException("Video source is not previewable")
 }
@@ -207,6 +209,7 @@ suspend fun IWithVideoSource.startPreview() {
  * @see [IWithVideoSource.stopPreview]
  */
 suspend fun IWithVideoSource.startPreview(surface: Surface) {
+    (this as? IStreamer)?.awaitInitialized()
     (videoInput.sourceFlow.value as? IPreviewableSource)?.startPreview(surface)
         ?: throw IllegalStateException("Video source is not previewable")
 }
@@ -248,5 +251,6 @@ suspend fun IWithVideoSource.startPreview(textureView: TextureView) =
  * Stops video preview.
  */
 suspend fun IWithVideoSource.stopPreview() {
+    (this as? IStreamer)?.awaitInitialized()
     (videoInput.sourceFlow.value as? IPreviewableSource)?.stopPreview()
 }

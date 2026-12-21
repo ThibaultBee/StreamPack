@@ -32,14 +32,13 @@ import io.github.thibaultbee.streampack.core.elements.processing.video.DefaultSu
 import io.github.thibaultbee.streampack.core.elements.processing.video.ISurfaceProcessor
 import io.github.thibaultbee.streampack.core.elements.sources.audio.IAudioSource
 import io.github.thibaultbee.streampack.core.elements.sources.camera.extensions.defaultCameraId
-import io.github.thibaultbee.streampack.core.elements.sources.mediaprojection.MediaProjectionVideoSourceFactory
 import io.github.thibaultbee.streampack.core.elements.sources.microphone.MicrophoneSourceFactory
 import io.github.thibaultbee.streampack.core.elements.sources.video.IVideoSource
 import io.github.thibaultbee.streampack.core.elements.utils.RotationValue
 import io.github.thibaultbee.streampack.core.elements.utils.extensions.displayRotation
-import io.github.thibaultbee.streampack.core.interfaces.releaseOnFailure
 import io.github.thibaultbee.streampack.core.interfaces.setCameraSource
 import io.github.thibaultbee.streampack.core.interfaces.setMediaProjectionAudioVideoSource
+import io.github.thibaultbee.streampack.core.interfaces.setMediaProjectionVideoSource
 import io.github.thibaultbee.streampack.core.pipelines.AudioInputMode
 import io.github.thibaultbee.streampack.core.pipelines.DispatcherProvider
 import io.github.thibaultbee.streampack.core.pipelines.IDispatcherProvider
@@ -49,6 +48,7 @@ import io.github.thibaultbee.streampack.core.pipelines.inputs.IVideoInput
 import io.github.thibaultbee.streampack.core.pipelines.outputs.encoding.createEncodingOutput
 import io.github.thibaultbee.streampack.core.regulator.controllers.IBitrateRegulatorController
 import io.github.thibaultbee.streampack.core.streamers.infos.IConfigurationInfo
+import io.github.thibaultbee.streampack.core.streamers.utils.StreamerInitializer
 import io.github.thibaultbee.streampack.core.streamers.utils.configurationInfo
 import io.github.thibaultbee.streampack.core.streamers.utils.infoOrFrom
 import io.github.thibaultbee.streampack.core.streamers.utils.mergeThrowableFlows
@@ -60,6 +60,9 @@ import kotlinx.coroutines.flow.StateFlow
 /**
  * Creates a [SingleStreamer] with the camera as video source and an audio source (by default, the microphone).
  *
+ * The sources are set in the background: this function returns at once. See
+ * [SingleStreamer.awaitInitialized].
+ *
  * @param context the application context
  * @param cameraId the camera id to use. By default, it is the default camera.
  * @param audioSourceFactory the audio source factory. By default, it is the default microphone source factory. If set to null, you will have to set it later explicitly.
@@ -70,7 +73,7 @@ import kotlinx.coroutines.flow.StateFlow
  * @param dispatcherProvider the [IDispatcherProvider] implementation. By default, it is a [DispatcherProvider].
  */
 @RequiresPermission(Manifest.permission.CAMERA)
-suspend fun cameraSingleStreamer(
+fun cameraSingleStreamer(
     context: Context,
     cameraId: String = context.defaultCameraId,
     audioSourceFactory: IAudioSource.Factory? = MicrophoneSourceFactory(),
@@ -79,25 +82,23 @@ suspend fun cameraSingleStreamer(
     @RotationValue defaultRotation: Int = context.displayRotation,
     surfaceProcessorFactory: ISurfaceProcessor.Factory = DefaultSurfaceProcessorFactory(),
     dispatcherProvider: IDispatcherProvider = DispatcherProvider()
-): SingleStreamer {
-    val streamer = SingleStreamer(
-        context = context,
-        audioInputMode = audioInputMode,
-        endpointFactory = endpointFactory,
-        defaultRotation = defaultRotation,
-        surfaceProcessorFactory = surfaceProcessorFactory,
-        dispatcherProvider = dispatcherProvider
-    )
-    return streamer.releaseOnFailure {
-        streamer.setCameraSource(cameraId)
-        if (audioSourceFactory != null) {
-            streamer.setAudioSource(audioSourceFactory)
-        }
-    }
+) = SingleStreamer(
+    context = context,
+    audioInputMode = audioInputMode,
+    endpointFactory = endpointFactory,
+    defaultRotation = defaultRotation,
+    surfaceProcessorFactory = surfaceProcessorFactory,
+    dispatcherProvider = dispatcherProvider
+) {
+    setCameraSource(cameraId)
+    audioSourceFactory?.let { setAudioSource(it) }
 }
 
 /**
  * Creates a [SingleStreamer] with the screen as video source and audio playback as audio source.
+ *
+ * The sources are set in the background: this function returns at once. See
+ * [SingleStreamer.awaitInitialized].
  *
  * @param context the application context
  * @param mediaProjection the media projection. It can be obtained with [MediaProjectionManager.getMediaProjection]. Don't forget to call [MediaProjection.stop] when you are done.
@@ -107,10 +108,9 @@ suspend fun cameraSingleStreamer(
  * @param surfaceProcessorFactory the [ISurfaceProcessor.Factory] implementation. By default, it is a [DefaultSurfaceProcessorFactory].
  * @param dispatcherProvider the [IDispatcherProvider] implementation. By default, it is a [DispatcherProvider].
  */
-
 @RequiresApi(Build.VERSION_CODES.Q)
 @RequiresPermission(Manifest.permission.RECORD_AUDIO)
-suspend fun audioVideoMediaProjectionSingleStreamer(
+fun audioVideoMediaProjectionSingleStreamer(
     context: Context,
     mediaProjection: MediaProjection,
     audioInputMode: AudioInputMode = AudioInputMode.CALLBACK,
@@ -118,22 +118,22 @@ suspend fun audioVideoMediaProjectionSingleStreamer(
     @RotationValue defaultRotation: Int = context.displayRotation,
     surfaceProcessorFactory: ISurfaceProcessor.Factory = DefaultSurfaceProcessorFactory(),
     dispatcherProvider: IDispatcherProvider = DispatcherProvider()
-): SingleStreamer {
-    val streamer = SingleStreamer(
-        context = context,
-        audioInputMode = audioInputMode,
-        endpointFactory = endpointFactory,
-        defaultRotation = defaultRotation,
-        surfaceProcessorFactory = surfaceProcessorFactory,
-        dispatcherProvider = dispatcherProvider
-    )
-    return streamer.releaseOnFailure {
-        streamer.setMediaProjectionAudioVideoSource(mediaProjection)
-    }
+): SingleStreamer = SingleStreamer(
+    context = context,
+    audioInputMode = audioInputMode,
+    endpointFactory = endpointFactory,
+    defaultRotation = defaultRotation,
+    surfaceProcessorFactory = surfaceProcessorFactory,
+    dispatcherProvider = dispatcherProvider
+) {
+    setMediaProjectionAudioVideoSource(mediaProjection)
 }
 
 /**
  * Creates a [SingleStreamer] with the screen as video source and an audio source (by default, the microphone).
+ *
+ * The sources are set in the background: this function returns at once. See
+ * [SingleStreamer.awaitInitialized].
  *
  * @param context the application context
  * @param mediaProjection the media projection. It can be obtained with [MediaProjectionManager.getMediaProjection]. Don't forget to call [MediaProjection.stop] when you are done.
@@ -144,7 +144,7 @@ suspend fun audioVideoMediaProjectionSingleStreamer(
  * @param surfaceProcessorFactory the [ISurfaceProcessor.Factory] implementation. By default, it is a [DefaultSurfaceProcessorFactory].
  * @param dispatcherProvider the [IDispatcherProvider] implementation. By default, it is a [DispatcherProvider].
  */
-suspend fun videoMediaProjectionSingleStreamer(
+fun videoMediaProjectionSingleStreamer(
     context: Context,
     mediaProjection: MediaProjection,
     audioSourceFactory: IAudioSource.Factory? = MicrophoneSourceFactory(),
@@ -153,69 +153,36 @@ suspend fun videoMediaProjectionSingleStreamer(
     @RotationValue defaultRotation: Int = context.displayRotation,
     surfaceProcessorFactory: ISurfaceProcessor.Factory = DefaultSurfaceProcessorFactory(),
     dispatcherProvider: IDispatcherProvider = DispatcherProvider()
-): SingleStreamer {
-    val streamer = SingleStreamer(
-        context = context,
-        audioInputMode = audioInputMode,
-        endpointFactory = endpointFactory,
-        defaultRotation = defaultRotation,
-        surfaceProcessorFactory = surfaceProcessorFactory,
-        dispatcherProvider = dispatcherProvider
-    )
-    return streamer.releaseOnFailure {
-        streamer.setVideoSource(MediaProjectionVideoSourceFactory(mediaProjection))
-        if (audioSourceFactory != null) {
-            streamer.setAudioSource(audioSourceFactory)
-        }
-    }
-}
-
-/**
- * Creates a [SingleStreamer] with an audio source and a video source.
- *
- * @param context the application context
- * @param audioSourceFactory the audio source factory.
- * @param videoSourceFactory the video source factory.
- * @param audioInputMode the audio output mode. By default, it is [AudioInputMode.CALLBACK].
- * @param endpointFactory the [IEndpoint.Factory] implementation. By default, it is a [DynamicEndpointFactory].
- * @param defaultRotation the default rotation in [Surface] rotation ([Surface.ROTATION_0], ...). By default, it is the current device orientation.
- * @param surfaceProcessorFactory the [ISurfaceProcessor.Factory] implementation. By default, it is a [DefaultSurfaceProcessorFactory].
- * @param dispatcherProvider the [IDispatcherProvider] implementation. By default, it is a [DispatcherProvider].
- */
-
-suspend fun SingleStreamer(
-    context: Context,
-    audioSourceFactory: IAudioSource.Factory,
-    videoSourceFactory: IVideoSource.Factory,
-    audioInputMode: AudioInputMode = AudioInputMode.CALLBACK,
-    endpointFactory: IEndpoint.Factory = DynamicEndpointFactory(),
-    @RotationValue defaultRotation: Int = context.displayRotation,
-    surfaceProcessorFactory: ISurfaceProcessor.Factory = DefaultSurfaceProcessorFactory(),
-    dispatcherProvider: IDispatcherProvider = DispatcherProvider()
-): SingleStreamer {
-    val streamer = SingleStreamer(
-        context = context,
-        audioInputMode = audioInputMode,
-        endpointFactory = endpointFactory,
-        defaultRotation = defaultRotation,
-        surfaceProcessorFactory = surfaceProcessorFactory,
-        dispatcherProvider = dispatcherProvider
-    )
-    return streamer.releaseOnFailure {
-        streamer.setAudioSource(audioSourceFactory)
-        streamer.setVideoSource(videoSourceFactory)
-    }
+) = SingleStreamer(
+    context = context,
+    audioInputMode = audioInputMode,
+    endpointFactory = endpointFactory,
+    defaultRotation = defaultRotation,
+    surfaceProcessorFactory = surfaceProcessorFactory,
+    dispatcherProvider = dispatcherProvider
+) {
+    setMediaProjectionVideoSource(mediaProjection)
+    audioSourceFactory?.let { setAudioSource(it) }
 }
 
 /**
  * A [ISingleStreamer] implementation for both audio and video.
  *
+ * Set its sources in [onInit], for example with `setCameraSource(cameraId)` and
+ * `setMicrophoneSource()`. The constructor doesn't wait for [onInit]: it returns at once and
+ * [onInit] runs in the background. The streamer's own methods wait for it (except when called from
+ * [onInit] itself), so a source set later is never replaced by [onInit]. Call [awaitInitialized]
+ * before reading [audioInput] or [videoInput] directly. A failure in [onInit] is reported in
+ * [throwableFlow]: the streamer stays usable, set another source to recover.
+ *
  * @param context the application context
  * @param audioInputMode the audio output mode. By default, it is [AudioInputMode.CALLBACK].
  * @param endpointFactory the [IEndpoint.Factory] implementation. By default, it is a [DynamicEndpointFactory].
  * @param defaultRotation the default rotation in [Surface] rotation ([Surface.ROTATION_0], ...). By default, it is the current device orientation.
  * @param surfaceProcessorFactory the [ISurfaceProcessor.Factory] implementation. By default, it is a [DefaultSurfaceProcessorFactory].
  * @param dispatcherProvider the [IDispatcherProvider] implementation. By default, it is a [DispatcherProvider].
+ * @param onInit the block that sets the sources, run in the background with the streamer as
+ *     receiver. Don't call [release] from it.
  */
 @OptIn(InternalStreamPackApi::class)
 class SingleStreamer(
@@ -225,6 +192,7 @@ class SingleStreamer(
     @RotationValue defaultRotation: Int = context.displayRotation,
     surfaceProcessorFactory: ISurfaceProcessor.Factory = DefaultSurfaceProcessorFactory(),
     dispatcherProvider: IDispatcherProvider = DispatcherProvider(),
+    onInit: (suspend SingleStreamer.() -> Unit)? = null
 ) : ISingleStreamer, IAudioSingleStreamer, IVideoSingleStreamer {
     private val coroutineScope = CoroutineScope(dispatcherProvider.default)
 
@@ -240,9 +208,16 @@ class SingleStreamer(
         endpointFactory = endpointFactory,
         targetRotation = defaultRotation
     )
+    private val initializer =
+        StreamerInitializer(coroutineScope) { onInit?.invoke(this@SingleStreamer) }
 
     override val throwableFlow: StateFlow<Throwable?> =
-        mergeThrowableFlows(coroutineScope, pipeline.throwableFlow, pipelineOutput.throwableFlow)
+        mergeThrowableFlows(
+            coroutineScope,
+            initializer.throwableFlow,
+            pipeline.throwableFlow,
+            pipelineOutput.throwableFlow
+        )
     override val isOpenFlow: StateFlow<Boolean> = pipelineOutput.isOpenFlow
     override val isStreamingFlow: StateFlow<Boolean> = pipeline.isStreamingFlow
 
@@ -256,10 +231,20 @@ class SingleStreamer(
         get() = pipelineOutput.audioEncoder
     override val audioInput: IAudioInput = pipeline.audioInput
 
+    override suspend fun setAudioSource(audioSourceFactory: IAudioSource.Factory) {
+        awaitInitialized() // The source set at creation must not replace this one
+        audioInput.setSource(audioSourceFactory)
+    }
+
     override val videoConfigFlow: StateFlow<VideoConfig?> = pipelineOutput.videoCodecConfigFlow
     override val videoEncoder: IEncoder?
         get() = pipelineOutput.videoEncoder
     override val videoInput: IVideoInput = pipeline.videoInput
+
+    override suspend fun setVideoSource(videoSourceFactory: IVideoSource.Factory) {
+        awaitInitialized() // The source set at creation must not replace this one
+        videoInput.setSource(videoSourceFactory)
+    }
 
     /**
      * Sets the target rotation.
@@ -270,27 +255,40 @@ class SingleStreamer(
         pipelineOutput.setTargetRotation(rotation)
 
     @RequiresPermission(Manifest.permission.RECORD_AUDIO)
-    override suspend fun setAudioConfig(audioConfig: AudioConfig) =
+    override suspend fun setAudioConfig(audioConfig: AudioConfig) {
+        awaitInitialized()
         pipelineOutput.setAudioCodecConfig(audioConfig)
+    }
 
-    override suspend fun setVideoConfig(videoConfig: VideoConfig) =
+    override suspend fun setVideoConfig(videoConfig: VideoConfig) {
+        awaitInitialized()
         pipelineOutput.setVideoCodecConfig(videoConfig)
+    }
 
     override fun getInfo(descriptor: MediaDescriptor) =
         configurationInfo(endpoint.infoOrFrom(descriptor), videoInput)
 
-    override suspend fun open(descriptor: MediaDescriptor) = pipelineOutput.open(descriptor)
+    override suspend fun open(descriptor: MediaDescriptor) {
+        awaitInitialized()
+        pipelineOutput.open(descriptor)
+    }
 
     override suspend fun close() = pipelineOutput.close()
 
-    override suspend fun startStream() = pipelineOutput.startStream()
+    override suspend fun startStream() {
+        awaitInitialized()
+        pipelineOutput.startStream()
+    }
 
-    override suspend fun startStream(descriptor: MediaDescriptor) =
+    override suspend fun startStream(descriptor: MediaDescriptor) {
+        awaitInitialized()
         pipelineOutput.startStream(descriptor)
+    }
 
     override suspend fun stopStream() = pipeline.stopStream()
 
     override suspend fun release() {
+        initializer.cancelAndJoin() // No source is set after the pipeline is released
         pipeline.release()
         coroutineScope.cancel()
     }
@@ -300,6 +298,12 @@ class SingleStreamer(
         set(value) {
             pipelineOutput.bitrateRegulatorControllerFactory = value
         }
+
+    override suspend fun awaitInitialized() = initializer.await()
+
+    init {
+        initializer.start() // Last: every property is set before onInit runs
+    }
 }
 
 /**
