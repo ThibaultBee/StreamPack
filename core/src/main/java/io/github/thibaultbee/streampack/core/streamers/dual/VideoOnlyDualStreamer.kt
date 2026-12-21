@@ -25,17 +25,24 @@ import io.github.thibaultbee.streampack.core.elements.endpoints.DynamicEndpointF
 import io.github.thibaultbee.streampack.core.elements.endpoints.IEndpoint
 import io.github.thibaultbee.streampack.core.elements.processing.video.DefaultSurfaceProcessorFactory
 import io.github.thibaultbee.streampack.core.elements.processing.video.ISurfaceProcessor.Factory
-import io.github.thibaultbee.streampack.core.elements.sources.video.IVideoSource
 import io.github.thibaultbee.streampack.core.elements.sources.camera.extensions.defaultCameraId
 import io.github.thibaultbee.streampack.core.elements.sources.mediaprojection.MediaProjectionVideoSourceFactory
+import io.github.thibaultbee.streampack.core.elements.sources.video.IVideoSource
 import io.github.thibaultbee.streampack.core.elements.utils.RotationValue
 import io.github.thibaultbee.streampack.core.elements.utils.extensions.displayRotation
 import io.github.thibaultbee.streampack.core.interfaces.releaseOnFailure
 import io.github.thibaultbee.streampack.core.interfaces.setCameraSource
 import io.github.thibaultbee.streampack.core.pipelines.DispatcherProvider
 import io.github.thibaultbee.streampack.core.pipelines.IDispatcherProvider
+import io.github.thibaultbee.streampack.core.pipelines.StreamerPipeline
 import io.github.thibaultbee.streampack.core.pipelines.inputs.IVideoInput
 import io.github.thibaultbee.streampack.core.pipelines.outputs.encoding.IConfigurableVideoEncodingPipelineOutput
+import io.github.thibaultbee.streampack.core.pipelines.outputs.encoding.createEncodingOutput
+import io.github.thibaultbee.streampack.core.streamers.utils.mergeThrowableFlows
+import io.github.thibaultbee.streampack.core.utils.InternalStreamPackApi
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.StateFlow
 
 /**
  * Creates a [VideoOnlyDualStreamer] with the camera as video source and no audio source.
@@ -150,6 +157,7 @@ suspend fun VideoOnlyDualStreamer(
  * @param surfaceProcessorFactory the [ISurfaceProcessor.Factory] implementation to use to create the video processor. By default, it is a [DefaultSurfaceProcessorFactory].
  * @param dispatcherProvider the [IDispatcherProvider] implementation. By default, it is a [DispatcherProvider].
  */
+@OptIn(InternalStreamPackApi::class)
 class VideoOnlyDualStreamer(
     context: Context,
     firstEndpointFactory: IEndpoint.Factory = DynamicEndpointFactory(),
@@ -158,42 +166,60 @@ class VideoOnlyDualStreamer(
     surfaceProcessorFactory: Factory = DefaultSurfaceProcessorFactory(),
     dispatcherProvider: IDispatcherProvider = DispatcherProvider()
 ) : IDualStreamer, IVideoDualStreamer {
-    private val streamer = DualStreamerImpl(
+    private val coroutineScope = CoroutineScope(dispatcherProvider.default)
+
+    private val pipeline = StreamerPipeline(
         context = context,
         withAudio = false,
         withVideo = true,
-        firstEndpointFactory = firstEndpointFactory,
-        secondEndpointFactory = secondEndpointFactory,
-        defaultRotation = defaultRotation,
         surfaceProcessorFactory = surfaceProcessorFactory,
         dispatcherProvider = dispatcherProvider
     )
 
-    override val first = streamer.first as IConfigurableVideoEncodingPipelineOutput
-    override val second = streamer.second as IConfigurableVideoEncodingPipelineOutput
+    override val first: IConfigurableVideoEncodingPipelineOutput = pipeline.createEncodingOutput(
+        endpointFactory = firstEndpointFactory,
+        targetRotation = defaultRotation
+    )
+    override val second: IConfigurableVideoEncodingPipelineOutput = pipeline.createEncodingOutput(
+        endpointFactory = secondEndpointFactory,
+        targetRotation = defaultRotation
+    )
 
-    override val throwableFlow = streamer.throwableFlow
-    override val isOpenFlow = streamer.isOpenFlow
-    override val isStreamingFlow = streamer.isStreamingFlow
+    override val throwableFlow: StateFlow<Throwable?> = mergeThrowableFlows(
+        coroutineScope,
+        pipeline.throwableFlow,
+        first.throwableFlow,
+        second.throwableFlow
+    )
+    override val isOpenFlow: StateFlow<Boolean> = anyOpenFlow(coroutineScope, first, second)
+    override val isStreamingFlow: StateFlow<Boolean> = pipeline.isStreamingFlow
 
-    override val videoInput: IVideoInput = streamer.videoInput
+    override val videoInput: IVideoInput = pipeline.videoInput
 
     /**
      * Sets the target rotation.
      *
      * @param rotation the target rotation in [Surface] rotation ([Surface.ROTATION_0], ...)
      */
-    override suspend fun setTargetRotation(@RotationValue rotation: Int) =
-        streamer.setTargetRotation(rotation)
+    override suspend fun setTargetRotation(@RotationValue rotation: Int) {
+        first.setTargetRotation(rotation)
+        second.setTargetRotation(rotation)
+    }
 
     override suspend fun setVideoConfig(videoConfig: DualStreamerVideoConfig) =
-        streamer.setVideoConfig(videoConfig)
+        setVideoCodecConfigs(first, second, videoConfig)
 
-    override suspend fun close() = streamer.close()
+    override suspend fun close() {
+        first.close()
+        second.close()
+    }
 
-    override suspend fun startStream() = streamer.startStream()
+    override suspend fun startStream() = pipeline.startStream()
 
-    override suspend fun stopStream() = streamer.stopStream()
+    override suspend fun stopStream() = pipeline.stopStream()
 
-    override suspend fun release() = streamer.release()
+    override suspend fun release() {
+        pipeline.release()
+        coroutineScope.cancel()
+    }
 }

@@ -43,10 +43,19 @@ import io.github.thibaultbee.streampack.core.interfaces.setMediaProjectionAudioV
 import io.github.thibaultbee.streampack.core.pipelines.AudioInputMode
 import io.github.thibaultbee.streampack.core.pipelines.DispatcherProvider
 import io.github.thibaultbee.streampack.core.pipelines.IDispatcherProvider
+import io.github.thibaultbee.streampack.core.pipelines.StreamerPipeline
 import io.github.thibaultbee.streampack.core.pipelines.inputs.IAudioInput
 import io.github.thibaultbee.streampack.core.pipelines.inputs.IVideoInput
+import io.github.thibaultbee.streampack.core.pipelines.outputs.encoding.createEncodingOutput
 import io.github.thibaultbee.streampack.core.regulator.controllers.IBitrateRegulatorController
 import io.github.thibaultbee.streampack.core.streamers.infos.IConfigurationInfo
+import io.github.thibaultbee.streampack.core.streamers.utils.configurationInfo
+import io.github.thibaultbee.streampack.core.streamers.utils.infoOrFrom
+import io.github.thibaultbee.streampack.core.streamers.utils.mergeThrowableFlows
+import io.github.thibaultbee.streampack.core.utils.InternalStreamPackApi
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.StateFlow
 
 /**
  * Creates a [SingleStreamer] with the camera as video source and an audio source (by default, the microphone).
@@ -135,7 +144,6 @@ suspend fun audioVideoMediaProjectionSingleStreamer(
  * @param surfaceProcessorFactory the [ISurfaceProcessor.Factory] implementation. By default, it is a [DefaultSurfaceProcessorFactory].
  * @param dispatcherProvider the [IDispatcherProvider] implementation. By default, it is a [DispatcherProvider].
  */
-
 suspend fun videoMediaProjectionSingleStreamer(
     context: Context,
     mediaProjection: MediaProjection,
@@ -209,6 +217,7 @@ suspend fun SingleStreamer(
  * @param surfaceProcessorFactory the [ISurfaceProcessor.Factory] implementation. By default, it is a [DefaultSurfaceProcessorFactory].
  * @param dispatcherProvider the [IDispatcherProvider] implementation. By default, it is a [DispatcherProvider].
  */
+@OptIn(InternalStreamPackApi::class)
 class SingleStreamer(
     context: Context,
     audioInputMode: AudioInputMode = AudioInputMode.CALLBACK,
@@ -217,35 +226,40 @@ class SingleStreamer(
     surfaceProcessorFactory: ISurfaceProcessor.Factory = DefaultSurfaceProcessorFactory(),
     dispatcherProvider: IDispatcherProvider = DispatcherProvider(),
 ) : ISingleStreamer, IAudioSingleStreamer, IVideoSingleStreamer {
-    private val streamer = SingleStreamerImpl(
+    private val coroutineScope = CoroutineScope(dispatcherProvider.default)
+
+    private val pipeline = StreamerPipeline(
         context = context,
         withAudio = true,
         withVideo = true,
         audioInputMode = audioInputMode,
-        endpointFactory = endpointFactory,
-        defaultRotation = defaultRotation,
         surfaceProcessorFactory = surfaceProcessorFactory,
         dispatcherProvider = dispatcherProvider
     )
+    private val pipelineOutput = pipeline.createEncodingOutput(
+        endpointFactory = endpointFactory,
+        targetRotation = defaultRotation
+    )
 
-    override val throwableFlow = streamer.throwableFlow
-    override val isOpenFlow = streamer.isOpenFlow
-    override val isStreamingFlow = streamer.isStreamingFlow
+    override val throwableFlow: StateFlow<Throwable?> =
+        mergeThrowableFlows(coroutineScope, pipeline.throwableFlow, pipelineOutput.throwableFlow)
+    override val isOpenFlow: StateFlow<Boolean> = pipelineOutput.isOpenFlow
+    override val isStreamingFlow: StateFlow<Boolean> = pipeline.isStreamingFlow
 
     override val endpoint: IEndpoint
-        get() = streamer.endpoint
+        get() = pipelineOutput.endpoint
     override val info: IConfigurationInfo
-        get() = streamer.info
+        get() = configurationInfo(endpoint.info, videoInput)
 
-    override val audioConfigFlow = streamer.audioConfigFlow
+    override val audioConfigFlow: StateFlow<AudioConfig?> = pipelineOutput.audioCodecConfigFlow
     override val audioEncoder: IEncoder?
-        get() = streamer.audioEncoder
-    override val audioInput: IAudioInput = streamer.audioInput
+        get() = pipelineOutput.audioEncoder
+    override val audioInput: IAudioInput = pipeline.audioInput
 
-    override val videoConfigFlow = streamer.videoConfigFlow
+    override val videoConfigFlow: StateFlow<VideoConfig?> = pipelineOutput.videoCodecConfigFlow
     override val videoEncoder: IEncoder?
-        get() = streamer.videoEncoder
-    override val videoInput: IVideoInput = streamer.videoInput
+        get() = pipelineOutput.videoEncoder
+    override val videoInput: IVideoInput = pipeline.videoInput
 
     /**
      * Sets the target rotation.
@@ -253,34 +267,38 @@ class SingleStreamer(
      * @param rotation the target rotation in [Surface] rotation ([Surface.ROTATION_0], ...)
      */
     override suspend fun setTargetRotation(@RotationValue rotation: Int) =
-        streamer.setTargetRotation(rotation)
+        pipelineOutput.setTargetRotation(rotation)
 
     @RequiresPermission(Manifest.permission.RECORD_AUDIO)
     override suspend fun setAudioConfig(audioConfig: AudioConfig) =
-        streamer.setAudioConfig(audioConfig)
+        pipelineOutput.setAudioCodecConfig(audioConfig)
 
     override suspend fun setVideoConfig(videoConfig: VideoConfig) =
-        streamer.setVideoConfig(videoConfig)
+        pipelineOutput.setVideoCodecConfig(videoConfig)
 
-    override fun getInfo(descriptor: MediaDescriptor) = streamer.getInfo(descriptor)
+    override fun getInfo(descriptor: MediaDescriptor) =
+        configurationInfo(endpoint.infoOrFrom(descriptor), videoInput)
 
-    override suspend fun open(descriptor: MediaDescriptor) = streamer.open(descriptor)
+    override suspend fun open(descriptor: MediaDescriptor) = pipelineOutput.open(descriptor)
 
-    override suspend fun close() = streamer.close()
+    override suspend fun close() = pipelineOutput.close()
 
-    override suspend fun startStream() = streamer.startStream()
+    override suspend fun startStream() = pipelineOutput.startStream()
 
     override suspend fun startStream(descriptor: MediaDescriptor) =
-        streamer.startStream(descriptor)
+        pipelineOutput.startStream(descriptor)
 
-    override suspend fun stopStream() = streamer.stopStream()
+    override suspend fun stopStream() = pipeline.stopStream()
 
-    override suspend fun release() = streamer.release()
+    override suspend fun release() {
+        pipeline.release()
+        coroutineScope.cancel()
+    }
 
     override var bitrateRegulatorControllerFactory: IBitrateRegulatorController.Factory?
-        get() = streamer.bitrateRegulatorControllerFactory
+        get() = pipelineOutput.bitrateRegulatorControllerFactory
         set(value) {
-            streamer.bitrateRegulatorControllerFactory = value
+            pipelineOutput.bitrateRegulatorControllerFactory = value
         }
 }
 
