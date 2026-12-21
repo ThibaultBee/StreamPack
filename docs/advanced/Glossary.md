@@ -2,7 +2,7 @@
 
 * `Source`:
   A class that represents an audio or video source. For example, a camera (
-  [`CameraSource`](https://thibaultbee.github.io/StreamPack/api/streampack-core/io.github.thibaultbee.streampack.core.elements.sources.video.camera/-camera-source/index.html)), or a microphone (`AudioSource`).
+  [`CameraSource`](https://thibaultbee.github.io/StreamPack/api/streampack-core/io.github.thibaultbee.streampack.core.elements.sources.camera/-camera-source/index.html)), or a microphone (`AudioSource`).
 
 * `Encoder`:
   A class that represents an audio or video encoders. Only Android MediaCodec API is

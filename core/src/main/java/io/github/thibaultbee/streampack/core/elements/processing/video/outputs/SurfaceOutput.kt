@@ -19,19 +19,18 @@ import android.opengl.Matrix
 import android.util.Size
 import android.view.Surface
 import androidx.annotation.IntRange
-import io.github.thibaultbee.streampack.core.elements.processing.video.source.ISourceInfoProvider
 import io.github.thibaultbee.streampack.core.elements.processing.video.utils.TransformUtils
 import io.github.thibaultbee.streampack.core.elements.processing.video.utils.extensions.preRotate
 import io.github.thibaultbee.streampack.core.elements.processing.video.utils.extensions.preVerticalFlip
 import io.github.thibaultbee.streampack.core.elements.processing.video.utils.extensions.toRectF
+import io.github.thibaultbee.streampack.core.elements.sources.video.ISourceInfoProvider
 import io.github.thibaultbee.streampack.core.elements.utils.RotationValue
 import io.github.thibaultbee.streampack.core.elements.utils.extensions.rotate
-import io.github.thibaultbee.streampack.core.logger.Logger
 import io.github.thibaultbee.streampack.core.pipelines.outputs.SurfaceDescriptor
 
 fun SurfaceOutput(
     descriptor: SurfaceDescriptor,
-    isStreaming: () -> Boolean,
+    isEnabled: Boolean,
     sourceResolution: Size,
     needMirroring: Boolean,
     sourceInfoProvider: ISourceInfoProvider
@@ -40,7 +39,7 @@ fun SurfaceOutput(
         descriptor.surface,
         descriptor.resolution,
         descriptor.targetRotation,
-        isStreaming,
+        isEnabled,
         sourceResolution,
         needMirroring,
         sourceInfoProvider
@@ -50,7 +49,13 @@ class SurfaceOutput(
     override val targetSurface: Surface,
     override val targetResolution: Size,
     @RotationValue val targetRotation: Int,
-    val isStreaming: () -> Boolean,
+    /**
+     * Whether frames are drawn into [targetSurface].
+     *
+     * Once the output has been added to a surface processor, it must only be changed by the
+     * processor, on its rendering thread.
+     */
+    var isEnabled: Boolean,
     sourceResolution: Size,
     val needMirroring: Boolean,
     sourceInfoProvider: ISourceInfoProvider

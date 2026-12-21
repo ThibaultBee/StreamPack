@@ -22,99 +22,102 @@ import io.github.thibaultbee.streampack.core.configuration.mediadescriptor.Media
 import io.github.thibaultbee.streampack.core.elements.encoders.IEncoder
 import io.github.thibaultbee.streampack.core.elements.endpoints.DynamicEndpointFactory
 import io.github.thibaultbee.streampack.core.elements.endpoints.IEndpoint
+import io.github.thibaultbee.streampack.core.elements.sources.AudioSources
 import io.github.thibaultbee.streampack.core.elements.sources.audio.IAudioSource
-import io.github.thibaultbee.streampack.core.elements.sources.audio.audiorecord.MicrophoneSourceFactory
-import io.github.thibaultbee.streampack.core.interfaces.releaseOnFailure
+import io.github.thibaultbee.streampack.core.pipelines.AudioInputMode
+import io.github.thibaultbee.streampack.core.pipelines.AudioInputMode.CALLBACK
 import io.github.thibaultbee.streampack.core.pipelines.DispatcherProvider
 import io.github.thibaultbee.streampack.core.pipelines.IDispatcherProvider
 import io.github.thibaultbee.streampack.core.pipelines.StreamerPipeline
-import io.github.thibaultbee.streampack.core.pipelines.AudioInputMode
-import io.github.thibaultbee.streampack.core.pipelines.AudioInputMode.CALLBACK
 import io.github.thibaultbee.streampack.core.pipelines.inputs.IAudioInput
+import io.github.thibaultbee.streampack.core.pipelines.outputs.encoding.createEncodingOutput
+import io.github.thibaultbee.streampack.core.streamers.AbstractStreamer
 import io.github.thibaultbee.streampack.core.streamers.infos.IConfigurationInfo
-
-/**
- * Creates a [AudioOnlySingleStreamer] with a default audio source.
- *
- * @param context the application context
- * @param audioSourceFactory the audio source factory. By default, it is the default microphone source factory. If parameter is null, no audio source are set. It can be set later with [AudioOnlySingleStreamer.setAudioSource].
- * @param audioInputMode the audio output mode. By default, it is [AudioInputMode.CALLBACK].
- * @param endpointFactory the [IEndpoint.Factory] implementation. By default, it is a [DynamicEndpointFactory].
- * @param dispatcherProvider the [IDispatcherProvider] implementation. By default, it is a [DispatcherProvider].
- */
-
-suspend fun AudioOnlySingleStreamer(
-    context: Context,
-    audioSourceFactory: IAudioSource.Factory = MicrophoneSourceFactory(),
-    audioInputMode: AudioInputMode = CALLBACK,
-    endpointFactory: IEndpoint.Factory = DynamicEndpointFactory(),
-    dispatcherProvider: IDispatcherProvider = DispatcherProvider()
-): AudioOnlySingleStreamer {
-    val streamer = AudioOnlySingleStreamer(
-        context = context,
-        audioInputMode = audioInputMode,
-        endpointFactory = endpointFactory,
-        dispatcherProvider = dispatcherProvider
-    )
-    return streamer.releaseOnFailure {
-        streamer.setAudioSource(audioSourceFactory)
-    }
-}
+import io.github.thibaultbee.streampack.core.streamers.utils.configurationInfo
+import io.github.thibaultbee.streampack.core.streamers.utils.infoOrFrom
+import io.github.thibaultbee.streampack.core.streamers.utils.mergeThrowableFlows
+import io.github.thibaultbee.streampack.core.utils.InternalStreamPackApi
+import kotlinx.coroutines.flow.StateFlow
 
 /**
  * A [ISingleStreamer] implementation for audio only (without video).
  *
+ * Give its initial source to the constructor (for example, `audioSource =
+ * AudioSources.microphone()`) or set it later. The constructor doesn't wait for the initial source:
+ * it returns at once and sets it in the background. The streamer's own methods wait for it, so a
+ * source set later is never replaced by an initial one. Call [awaitInitialized] before reading
+ * [audioInput] directly. A failure to set an initial source is reported in [throwableFlow]: the
+ * streamer stays usable, set another source to recover.
+ *
  * @param context the application context
+ * @param audioSource the initial audio source (see [AudioSources]), or null to set it later
  * @param audioInputMode the audio output mode. By default, it is [AudioInputMode.CALLBACK].
  * @param endpointFactory the [IEndpoint.Factory] implementation. By default, it is a [DynamicEndpointFactory].
  * @param dispatcherProvider the [IDispatcherProvider] implementation. By default, it is a [DispatcherProvider].
  */
+@OptIn(InternalStreamPackApi::class)
 class AudioOnlySingleStreamer(
     context: Context,
+    audioSource: IAudioSource.Factory? = null,
     audioInputMode: AudioInputMode = CALLBACK,
     endpointFactory: IEndpoint.Factory = DynamicEndpointFactory(),
     dispatcherProvider: IDispatcherProvider = DispatcherProvider()
-) : ISingleStreamer, IAudioSingleStreamer {
-    private val streamer = SingleStreamerImpl(
+) : AbstractStreamer(
+    pipeline = StreamerPipeline(
         context = context,
         withAudio = true,
         withVideo = false,
         audioInputMode = audioInputMode,
-        endpointFactory = endpointFactory,
         dispatcherProvider = dispatcherProvider
+    ),
+    dispatcherProvider = dispatcherProvider,
+    audioSource = audioSource,
+    videoSource = null
+), ISingleStreamer, IAudioSingleStreamer {
+    private val pipelineOutput = pipeline.createEncodingOutput(
+        endpointFactory = endpointFactory
     )
-    override val throwableFlow = streamer.throwableFlow
-    override val isOpenFlow = streamer.isOpenFlow
-    override val isStreamingFlow = streamer.isStreamingFlow
+
+    override val throwableFlow: StateFlow<Throwable?> =
+        mergeThrowableFlows(
+            coroutineScope,
+            initializer.throwableFlow,
+            pipeline.throwableFlow,
+            pipelineOutput.throwableFlow
+        )
+    override val isOpenFlow: StateFlow<Boolean> = pipelineOutput.isOpenFlow
+
     override val endpoint: IEndpoint
-        get() = streamer.endpoint
+        get() = pipelineOutput.endpoint
     override val info: IConfigurationInfo
-        get() = streamer.info
+        get() = configurationInfo(endpoint.info)
 
-    override val audioConfigFlow = streamer.audioConfigFlow
-    override val audioInput: IAudioInput = streamer.audioInput
-
+    override val audioConfigFlow: StateFlow<AudioConfig?> = pipelineOutput.audioCodecConfigFlow
     override val audioEncoder: IEncoder?
-        get() = streamer.audioEncoder
-
-    override fun getInfo(descriptor: MediaDescriptor) = streamer.getInfo(descriptor)
+        get() = pipelineOutput.audioEncoder
+    override val audioInput: IAudioInput = pipeline.audioInput
 
     @RequiresPermission(Manifest.permission.RECORD_AUDIO)
     override suspend fun setAudioConfig(audioConfig: AudioConfig) =
-        streamer.setAudioConfig(audioConfig)
+        afterInit { pipelineOutput.setAudioCodecConfig(audioConfig) }
 
     override suspend fun setAudioSource(audioSourceFactory: IAudioSource.Factory) =
-        streamer.setAudioSource(audioSourceFactory)
+        afterInit { pipeline.setAudioSource(audioSourceFactory) }
 
-    override suspend fun open(descriptor: MediaDescriptor) = streamer.open(descriptor)
+    override fun getInfo(descriptor: MediaDescriptor) =
+        configurationInfo(endpoint.infoOrFrom(descriptor))
 
-    override suspend fun close() = streamer.close()
+    override suspend fun open(descriptor: MediaDescriptor) =
+        afterInit { pipelineOutput.open(descriptor) }
 
-    override suspend fun startStream() = streamer.startStream()
+    override suspend fun close() = pipelineOutput.close()
 
-    override suspend fun startStream(descriptor: MediaDescriptor) = streamer.startStream(descriptor)
+    override suspend fun startStream() = afterInit { pipelineOutput.startStream() }
 
-    override suspend fun stopStream() = streamer.stopStream()
+    override suspend fun startStream(descriptor: MediaDescriptor) =
+        afterInit { pipelineOutput.startStream(descriptor) }
 
-    override suspend fun release() = streamer.release()
+    init {
+        startInit() // Last: every property is set before the initial sources are
+    }
 }

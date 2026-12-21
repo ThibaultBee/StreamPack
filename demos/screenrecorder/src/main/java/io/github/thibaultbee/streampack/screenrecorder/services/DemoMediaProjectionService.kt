@@ -15,18 +15,19 @@
  */
 package io.github.thibaultbee.streampack.screenrecorder.services
 
+import android.Manifest
 import android.app.Notification
 import android.app.PendingIntent
 import android.content.Intent
 import android.media.projection.MediaProjection
 import android.os.Build
 import android.os.Bundle
+import androidx.annotation.RequiresPermission
 import androidx.core.app.NotificationCompat
 import androidx.lifecycle.lifecycleScope
-import io.github.thibaultbee.streampack.core.elements.sources.audio.IAudioSource
-import io.github.thibaultbee.streampack.core.elements.sources.audio.audiorecord.MediaProjectionAudioSourceFactory
-import io.github.thibaultbee.streampack.core.elements.sources.audio.audiorecord.MicrophoneSourceFactory
+import io.github.thibaultbee.streampack.core.elements.sources.AudioSources
 import io.github.thibaultbee.streampack.core.interfaces.ICloseableStreamer
+import io.github.thibaultbee.streampack.core.interfaces.IWithAudioSource
 import io.github.thibaultbee.streampack.core.streamers.dual.IVideoDualStreamer
 import io.github.thibaultbee.streampack.core.streamers.orientation.IRotationProvider
 import io.github.thibaultbee.streampack.core.streamers.single.ISingleStreamer
@@ -62,18 +63,20 @@ class DemoMediaProjectionService : MediaProjectionService<ISingleStreamer>(
     /**
      * Override to use another audio source.
      */
-    override fun createDefaultAudioSource(
+    @RequiresPermission(Manifest.permission.RECORD_AUDIO)
+    override suspend fun setDefaultAudioSource(
+        streamer: IWithAudioSource,
         mediaProjection: MediaProjection,
         extras: Bundle
-    ): IAudioSource.Factory {
+    ) {
         val audioSource = extras.getString(AUDIO_SOURCE_KEY)
-        return if (audioSource == AUDIO_SOURCE_MEDIA_PROJECTION_KEY) {
+        if (audioSource == AUDIO_SOURCE_MEDIA_PROJECTION_KEY) {
             /**
              * For audio playback as audio source.
              */
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                MediaProjectionAudioSourceFactory(mediaProjection)
+                streamer.setAudioSource(AudioSources.playback(mediaProjection))
             } else {
                 throw UnsupportedOperationException(
                     "Media projection audio source is not supported on this version of Android"
@@ -83,7 +86,7 @@ class DemoMediaProjectionService : MediaProjectionService<ISingleStreamer>(
             /**
              * For microphone as audio source.
              */
-            MicrophoneSourceFactory()
+            streamer.setAudioSource(AudioSources.microphone())
         } else {
             throw IllegalArgumentException(
                 "Audio source $audioSource is not supported. Use $AUDIO_SOURCE_MEDIA_PROJECTION_KEY or $AUDIO_SOURCE_MICROPHONE_KEY"

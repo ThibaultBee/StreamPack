@@ -1,0 +1,299 @@
+/*
+ * Copyright (C) 2021 Thibault B.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package io.github.thibaultbee.streampack.core.elements.sources.camera
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.pm.PackageManager
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CaptureRequest
+import android.util.Size
+import android.view.Surface
+import androidx.annotation.RequiresPermission
+import androidx.core.app.ActivityCompat
+import io.github.thibaultbee.streampack.core.elements.sources.SourceState
+import io.github.thibaultbee.streampack.core.elements.sources.setStopped
+import io.github.thibaultbee.streampack.core.elements.sources.camera.controllers.CameraController
+import io.github.thibaultbee.streampack.core.elements.sources.camera.extensions.cameraManager
+import io.github.thibaultbee.streampack.core.elements.sources.camera.extensions.cameras
+import io.github.thibaultbee.streampack.core.elements.sources.camera.extensions.isFpsSupported
+import io.github.thibaultbee.streampack.core.elements.sources.camera.utils.CameraDispatcherProvider
+import io.github.thibaultbee.streampack.core.elements.sources.camera.utils.CameraSizes
+import io.github.thibaultbee.streampack.core.elements.sources.camera.utils.CameraSurface
+import io.github.thibaultbee.streampack.core.elements.sources.camera.utils.CaptureRequestWithTargetsBuilder
+import io.github.thibaultbee.streampack.core.elements.sources.video.AbstractPreviewableSource
+import io.github.thibaultbee.streampack.core.elements.sources.video.VideoSourceConfig
+import io.github.thibaultbee.streampack.core.elements.utils.time.Timebase
+import io.github.thibaultbee.streampack.core.logger.Logger
+import io.github.thibaultbee.streampack.core.utils.InternalStreamPackApi
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+
+/**
+ * Camera source implementation.
+ *
+ * Based on Camera2 API.
+ */
+@OptIn(InternalStreamPackApi::class)
+internal class CameraSource(
+    private val context: Context,
+    override val cameraId: String,
+    dispatcherProvider: CameraDispatcherProvider,
+) : ICameraSourceInternal, ICameraSource, AbstractPreviewableSource() {
+    private val defaultDispatcher = dispatcherProvider.default
+    private val coroutineScope = CoroutineScope(defaultDispatcher)
+
+    private val manager = context.cameraManager
+    private val characteristics = manager.getCameraCharacteristics(cameraId)
+
+    private val controller = CameraController(
+        manager,
+        characteristics,
+        dispatcherProvider,
+        cameraId,
+        onCaptureRequestBuilder = {
+            defaultCaptureRequest(this)
+        }
+    )
+
+    override val settings by lazy {
+        CameraSettings(
+            coroutineScope,
+            characteristics,
+            controller
+        )
+    }
+
+    override val timebase =
+        if (characteristics[CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE] == CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE_REALTIME) {
+            Timebase.REALTIME
+        } else {
+            Timebase.UPTIME
+        }
+
+
+    override val infoProviderFlow = MutableStateFlow(CameraInfoProvider(manager, cameraId))
+
+    // States
+    override val stateFlow: StateFlow<SourceState>
+        field = MutableStateFlow<SourceState>(SourceState.Idle)
+
+    override val isPreviewingFlow: StateFlow<Boolean>
+        field = MutableStateFlow(false)
+
+    private val streamMutex = Mutex()
+
+    init {
+        val deviceCameras = manager.cameras
+        require(deviceCameras.contains(cameraId)) {
+            "Camera $cameraId is not available. Available cameras: ${
+                deviceCameras.joinToString(", ")
+            }"
+        }
+
+        coroutineScope.launch {
+            controller.isActiveFlow.collect { isActive ->
+                if (!isActive) {
+                    // Set before the session closes when the camera closed on its own
+                    val cause = controller.throwable
+                    if (cause != null) {
+                        Logger.w(TAG, "Camera $cameraId stopped: ${cause.message}")
+                        stateFlow.value = cause.toSourceState()
+                    } else {
+                        stateFlow.setStopped()
+                    }
+                    isPreviewingFlow.emit(false)
+                }
+            }
+        }
+    }
+
+    private fun defaultCaptureRequest(
+        captureRequest: CaptureRequestWithTargetsBuilder
+    ) {
+        if (settings.focus.availableAutoModes.contains(CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO)) {
+            captureRequest.set(
+                CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO
+            )
+        }
+    }
+
+    override suspend fun hasPreview() = withContext(defaultDispatcher) {
+        controller.hasOutput(PREVIEW_NAME)
+    }
+
+    @RequiresPermission(Manifest.permission.CAMERA)
+    override suspend fun setPreview(surface: Surface) {
+        withContext(defaultDispatcher) {
+            if (isPreviewingFlow.value) {
+                Logger.w(TAG, "Trying to set preview while previewing")
+            }
+            controller.addOutput(CameraSurface(PREVIEW_NAME, surface))
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    override suspend fun resetPreviewImpl() {
+        withContext(defaultDispatcher) {
+            controller.removeOutput(PREVIEW_NAME)
+        }
+    }
+
+    override suspend fun getOutput() = controller.getOutput(STREAM_NAME)?.surface
+
+    @RequiresPermission(Manifest.permission.CAMERA)
+    override suspend fun setOutput(surface: Surface) {
+        if (stateFlow.value.isStreaming) {
+            Logger.w(TAG, "Trying to set output while streaming")
+        }
+        controller.addOutput(CameraSurface(STREAM_NAME, surface))
+    }
+
+    @SuppressLint("MissingPermission")
+    override suspend fun resetOutputImpl() {
+        executeIfCameraPermission {
+            controller.removeOutput(STREAM_NAME)
+        }
+    }
+
+    @RequiresPermission(Manifest.permission.CAMERA)
+    override suspend fun configure(config: VideoSourceConfig) {
+        if (!characteristics.isFpsSupported(config.fps)) {
+            Logger.w(TAG, "Camera $cameraId does not support ${config.fps} fps")
+        }
+
+        try {
+            controller.setDynamicRangeProfile(config.dynamicRangeProfile)
+        } catch (t: Throwable) {
+            Logger.w(TAG, "Failed to set dynamic range profile: ${t.message}")
+        }
+        try {
+            controller.setFps(config.fps)
+        } catch (t: Throwable) {
+            Logger.w(TAG, "Failed to set fps: ${t.message}")
+        }
+    }
+
+
+    override fun <T> getPreviewSize(targetSize: Size, targetClass: Class<T>): Size {
+        return CameraSizes.getPreviewOutputSize(
+            characteristics,
+            targetSize,
+            targetClass
+        )
+    }
+
+    @RequiresPermission(Manifest.permission.CAMERA)
+    override suspend fun startPreview() {
+        withContext(defaultDispatcher) {
+            if (isPreviewingFlow.value) {
+                Logger.w(TAG, "Camera is already previewing")
+            }
+            controller.addTarget(PREVIEW_NAME)
+            isPreviewingFlow.emit(true)
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    override suspend fun stopPreview() {
+        withContext(defaultDispatcher) {
+            if (!isPreviewingFlow.value) {
+                Logger.w(TAG, "Camera is not previewing")
+                return@withContext
+            }
+
+            try {
+                executeIfCameraPermission {
+                    controller.removeTarget(PREVIEW_NAME)
+                }
+            } catch (t: Throwable) {
+                Logger.w(TAG, "Failed to stop preview: $t")
+            } finally {
+                isPreviewingFlow.emit(false)
+            }
+        }
+    }
+
+    @RequiresPermission(Manifest.permission.CAMERA)
+    override suspend fun startStream() = streamMutex.withLock {
+        if (stateFlow.value.isStreaming) {
+            Logger.w(TAG, "Camera is already streaming")
+            return@withLock
+        }
+        stateFlow.value = SourceState.Starting
+        try {
+            controller.addTarget(STREAM_NAME)
+        } catch (t: Throwable) {
+            val newState = if (t is CameraException) t.toSourceState() else SourceState.Idle
+            stateFlow.compareAndSet(SourceState.Starting, newState)
+            throw t
+        }
+        // The camera may have been taken meanwhile: keep that state
+        stateFlow.compareAndSet(SourceState.Starting, SourceState.Streaming)
+        controller.muteVibrationAndSound()
+    }
+
+    @SuppressLint("MissingPermission")
+    override suspend fun stopStream() = streamMutex.withLock {
+        if (!stateFlow.value.isStreaming) {
+            Logger.w(TAG, "Camera is not streaming")
+            return@withLock
+        }
+
+        try {
+            controller.unmuteVibrationAndSound()
+            executeIfCameraPermission {
+                controller.removeTarget(STREAM_NAME)
+            }
+        } catch (t: Throwable) {
+            Logger.w(TAG, "Failed to stop stream: $t")
+        } finally {
+            stateFlow.setStopped()
+        }
+    }
+
+    override suspend fun release() {
+        controller.unmuteVibrationAndSound()
+        controller.release()
+    }
+
+    private suspend fun executeIfCameraPermission(block: suspend () -> Unit) {
+        if (ActivityCompat.checkSelfPermission(
+                context,
+                Manifest.permission.CAMERA
+            ) == PackageManager.PERMISSION_GRANTED
+        ) {
+            block()
+        }
+    }
+
+    override fun toString(): String {
+        return "CameraSource(id=$cameraId)"
+    }
+
+    companion object {
+        private const val TAG = "CameraSource"
+
+        private const val PREVIEW_NAME = "preview"
+        private const val STREAM_NAME = "stream"
+    }
+}

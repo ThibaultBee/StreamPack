@@ -2,8 +2,8 @@ package io.github.thibaultbee.streampack.core.elements.sources
 
 import android.content.Context
 import android.view.Surface
-import io.github.thibaultbee.streampack.core.elements.processing.video.source.DefaultSourceInfoProvider
-import io.github.thibaultbee.streampack.core.elements.processing.video.source.ISourceInfoProvider
+import io.github.thibaultbee.streampack.core.elements.sources.video.DefaultSourceInfoProvider
+import io.github.thibaultbee.streampack.core.elements.sources.video.ISourceInfoProvider
 import io.github.thibaultbee.streampack.core.elements.sources.video.ISurfaceSourceInternal
 import io.github.thibaultbee.streampack.core.elements.sources.video.IVideoFrameSourceInternal
 import io.github.thibaultbee.streampack.core.elements.sources.video.IVideoSource
@@ -14,7 +14,6 @@ import io.github.thibaultbee.streampack.core.pipelines.IVideoDispatcherProvider
 import io.github.thibaultbee.streampack.core.utils.InternalStreamPackApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import java.nio.ByteBuffer
 
 @OptIn(InternalStreamPackApi::class)
@@ -71,22 +70,29 @@ abstract class StubVideoSource : IVideoSourceInternal {
     override val infoProviderFlow: StateFlow<ISourceInfoProvider> =
         MutableStateFlow(DefaultSourceInfoProvider())
 
-    private val _isStreamingFlow = MutableStateFlow(false)
-    override val isStreamingFlow = _isStreamingFlow.asStateFlow()
+    final override val stateFlow: StateFlow<SourceState>
+        field = MutableStateFlow<SourceState>(SourceState.Idle)
 
-    private val _configurationFlow = MutableStateFlow<VideoSourceConfig?>(null)
-    val configurationFlow = _configurationFlow.asStateFlow()
+    val configurationFlow: StateFlow<VideoSourceConfig?>
+        field = MutableStateFlow<VideoSourceConfig?>(null)
 
     override suspend fun startStream() {
-        _isStreamingFlow.emit(true)
+        stateFlow.value = SourceState.Streaming
     }
 
     override suspend fun stopStream() {
-        _isStreamingFlow.emit(false)
+        stateFlow.setStopped()
+    }
+
+    /**
+     * Simulates an interruption (another app took the device…).
+     */
+    fun interrupt(reason: SourceState.Reason) {
+        stateFlow.value = SourceState.Interrupted(reason)
     }
 
     override suspend fun configure(config: VideoSourceConfig) {
-        _configurationFlow.value = config
+        configurationFlow.value = config
     }
 
     override suspend fun release() = Unit

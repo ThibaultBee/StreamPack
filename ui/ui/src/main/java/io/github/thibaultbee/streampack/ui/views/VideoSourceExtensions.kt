@@ -20,9 +20,9 @@ import androidx.camera.viewfinder.CameraViewfinder
 import androidx.camera.viewfinder.CameraViewfinderExt.requestSurface
 import androidx.camera.viewfinder.core.ViewfinderSurfaceRequest
 import androidx.camera.viewfinder.core.populateFromCharacteristics
+import io.github.thibaultbee.streampack.core.elements.sources.camera.ICameraSource
+import io.github.thibaultbee.streampack.core.elements.sources.camera.extensions.getCameraCharacteristics
 import io.github.thibaultbee.streampack.core.elements.sources.video.IPreviewableSource
-import io.github.thibaultbee.streampack.core.elements.sources.video.camera.ICameraSource
-import io.github.thibaultbee.streampack.core.elements.sources.video.camera.extensions.getCameraCharacteristics
 
 /**
  * Start preview on a [CameraViewfinder]

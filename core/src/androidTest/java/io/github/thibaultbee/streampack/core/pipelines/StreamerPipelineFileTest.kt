@@ -23,10 +23,12 @@ import androidx.test.filters.LargeTest
 import io.github.thibaultbee.streampack.core.configuration.mediadescriptor.UriMediaDescriptor
 import io.github.thibaultbee.streampack.core.elements.encoders.AudioCodecConfig
 import io.github.thibaultbee.streampack.core.elements.encoders.VideoCodecConfig
-import io.github.thibaultbee.streampack.core.elements.sources.audio.audiorecord.MicrophoneSourceFactory
-import io.github.thibaultbee.streampack.core.elements.sources.video.camera.CameraSourceFactory
+import io.github.thibaultbee.streampack.core.elements.sources.AudioSources
+import io.github.thibaultbee.streampack.core.elements.sources.VideoSources
+import io.github.thibaultbee.streampack.core.elements.sources.camera.extensions.defaultCameraId
 import io.github.thibaultbee.streampack.core.pipelines.outputs.encoding.IConfigurableAudioEncodingPipelineOutput
 import io.github.thibaultbee.streampack.core.pipelines.outputs.encoding.IConfigurableVideoEncodingPipelineOutput
+import io.github.thibaultbee.streampack.core.pipelines.outputs.encoding.createEncodingOutput
 import io.github.thibaultbee.streampack.core.streamer.utils.VideoUtils
 import io.github.thibaultbee.streampack.core.utils.DeviceTest
 import io.github.thibaultbee.streampack.core.utils.FileUtils
@@ -40,6 +42,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
 @OptIn(InternalStreamPackApi::class)
 @LargeTest
@@ -62,10 +65,10 @@ class StreamerPipelineFileTest : DeviceTest() {
     }
 
     @Test
-    fun testAudioOrVideoStream() = runTest(timeout = TEST_TIMEOUT_MS.milliseconds) {
+    fun testAudioOrVideoStream() = runTest(timeout = TEST_TIMEOUT) {
         // Add sources
-        streamerPipeline.setAudioSource(MicrophoneSourceFactory())
-        streamerPipeline.setVideoSource(CameraSourceFactory(context))
+        streamerPipeline.setAudioSource(AudioSources.microphone())
+        streamerPipeline.setVideoSource(VideoSources.camera(context.defaultCameraId))
 
         // Add outputs
         val audioOnlyOutput =
@@ -93,8 +96,8 @@ class StreamerPipelineFileTest : DeviceTest() {
         }
         videoOnlyOutput.startStream(videoOnlyDescriptor)
 
-        val duration: Duration = STREAM_DURATION_MS.milliseconds
-        val pollDuration: Duration = STREAM_POLLING_MS.milliseconds
+        val duration: Duration = STREAM_DURATION
+        val pollDuration: Duration = STREAM_POLLING
         var i = 0
         val numOfLoop = duration / pollDuration
 
@@ -133,9 +136,9 @@ class StreamerPipelineFileTest : DeviceTest() {
     companion object {
         private const val TAG = "StreamerPipelineFileTest"
 
-        private const val TEST_TIMEOUT_MS = 60_000L
-        private const val STREAM_DURATION_MS = 30_000L
-        private const val STREAM_POLLING_MS = 1_000L
+        private val TEST_TIMEOUT = 60.seconds
+        private val STREAM_DURATION = 30.seconds
+        private val STREAM_POLLING = 1.seconds
 
         private const val VIDEO_WIDTH = 1280
         private const val VIDEO_HEIGHT = 720

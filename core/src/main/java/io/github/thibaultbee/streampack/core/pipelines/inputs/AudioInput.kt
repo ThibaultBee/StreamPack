@@ -23,6 +23,7 @@ import io.github.thibaultbee.streampack.core.elements.interfaces.Streamable
 import io.github.thibaultbee.streampack.core.elements.processing.RawFramePullPush
 import io.github.thibaultbee.streampack.core.elements.processing.audio.AudioFrameProcessor
 import io.github.thibaultbee.streampack.core.elements.processing.audio.IAudioFrameProcessor
+import io.github.thibaultbee.streampack.core.elements.sources.SourceState
 import io.github.thibaultbee.streampack.core.elements.sources.audio.AudioSourceConfig
 import io.github.thibaultbee.streampack.core.elements.sources.audio.IAudioFrameSourceInternal
 import io.github.thibaultbee.streampack.core.elements.sources.audio.IAudioSource
@@ -34,12 +35,18 @@ import io.github.thibaultbee.streampack.core.elements.utils.pool.RawFramePool
 import io.github.thibaultbee.streampack.core.logger.Logger
 import io.github.thibaultbee.streampack.core.pipelines.DispatcherProvider.Companion.THREAD_NAME_AUDIO_PREPROCESSING
 import io.github.thibaultbee.streampack.core.pipelines.IAudioDispatcherProvider
-import io.github.thibaultbee.streampack.core.pipelines.inputs.AudioInput.PushConfig
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -80,6 +87,15 @@ interface IAudioInput {
      * The audio source
      */
     val sourceFlow: StateFlow<IAudioSource?>
+
+    /**
+     * The state of the current audio source: why it is not streaming (for example, another app
+     * took the device) and whether it can recover. [SourceState.Idle] without a source.
+     *
+     * It follows the source set with [setSource]. Updated asynchronously: it can lag a little
+     * behind [isStreamingFlow].
+     */
+    val sourceStateFlow: StateFlow<SourceState>
 
     /**
      * Sets a new audio source.
@@ -140,6 +156,11 @@ internal class AudioInput(
      */
     override val sourceFlow: StateFlow<IAudioSource?> = sourceInternalFlow.asStateFlow()
 
+    @OptIn(ExperimentalCoroutinesApi::class)
+    override val sourceStateFlow: StateFlow<SourceState> = sourceInternalFlow
+        .flatMapLatest { source -> source?.stateFlow ?: flowOf(SourceState.Idle) }
+        .stateIn(coroutineScope, SharingStarted.Eagerly, SourceState.Idle)
+
     val frameRequestedListener: OnFrameRequestedListener
         get() {
             return if (port is CallbackAudioPort) {
@@ -153,11 +174,11 @@ internal class AudioInput(
     /**
      * Whether the audio input is streaming.
      */
-    private val _isStreamingFlow = MutableStateFlow(false)
-    override val isStreamingFlow = _isStreamingFlow.asStateFlow()
+    override val isStreamingFlow: StateFlow<Boolean>
+        field = MutableStateFlow(false)
 
-    private val _isCapturingFlow = MutableStateFlow(false)
-    override val isCapturingFlow = _isCapturingFlow.asStateFlow()
+    override val isCapturingFlow: StateFlow<Boolean>
+        field = MutableStateFlow(false)
 
     // PROCESSOR
     private val bufferPool = ByteBufferPool(true)
@@ -167,26 +188,30 @@ internal class AudioInput(
      */
     private val processorInternal = AudioFrameProcessor(bufferPool, dispatcherProvider.default)
     override val processor: IAudioFrameProcessor = processorInternal
-    private val port = if (config is PushConfig) {
-        val wrappedConfig = PushConfig { frame ->
-            if (_isStreamingFlow.value) {
-                config.onFrame(frame)
-            } else {
-                frame.close()
-            }
-        }
-        PushAudioPort(processorInternal, wrappedConfig, bufferPool, dispatcherProvider)
+    private val port = if (config is Config.Push) {
+        PushAudioPort(
+            processorInternal,
+            { frame ->
+                if (isStreamingFlow.value) {
+                    config.onFrame(frame)
+                } else {
+                    frame.close()
+                }
+            },
+            bufferPool,
+            dispatcherProvider
+        )
     } else {
         CallbackAudioPort(processorInternal) // No threading needed, called from encoder thread
     }
 
     // CONFIG
-    private val _sourceConfigFlow = MutableStateFlow<AudioSourceConfig?>(null)
 
     /**
      * The audio source configuration.
      */
-    val sourceConfigFlow = _sourceConfigFlow.asStateFlow()
+    val sourceConfigFlow: StateFlow<AudioSourceConfig?>
+        field = MutableStateFlow<AudioSourceConfig?>(null)
 
     private val sourceConfig: AudioSourceConfig?
         get() = sourceConfigFlow.value
@@ -209,9 +234,9 @@ internal class AudioInput(
                 if (isReleaseRequested.get()) {
                     throw IllegalStateException("Input is released")
                 }
-                
+
                 val previousAudioSource = sourceInternalFlow.value
-                val isStreaming = previousAudioSource?.isStreamingFlow?.value ?: false
+                val isStreaming = previousAudioSource?.stateFlow?.value?.isStreaming ?: false
 
                 if (audioSourceFactory.isSourceEquals(previousAudioSource)) {
                     Logger.i(TAG, "Audio source is already set, skipping")
@@ -219,7 +244,7 @@ internal class AudioInput(
                 }
 
                 // Prepare new video source
-                val newAudioSource = audioSourceFactory.create(context)
+                val newAudioSource = audioSourceFactory.create(context, dispatcherProvider)
 
                 sourceConfig?.let { newAudioSource.configure(it) }
                 if (isStreaming) {
@@ -227,7 +252,7 @@ internal class AudioInput(
                 }
 
                 isStreamingJob += coroutineScope.launch {
-                    newAudioSource.isStreamingFlow.collect { isStreaming ->
+                    newAudioSource.stateFlow.map { it.isStreaming }.distinctUntilChanged().collect { isStreaming ->
                         if ((!isStreaming) && (isStreamingFlow.value || isCapturingFlow.value)) {
                             Logger.i(TAG, "Audio source has been stopped.")
                             try {
@@ -291,9 +316,9 @@ internal class AudioInput(
                         TAG,
                         "setAudioSourceConfig: Audio source is not set yet"
                     )
-                    _sourceConfigFlow.emit(newAudioSourceConfig)
+                    sourceConfigFlow.emit(newAudioSourceConfig)
                 } catch (t: Throwable) {
-                    _sourceConfigFlow.emit(null)
+                    sourceConfigFlow.emit(null)
                     throw t
                 }
             }
@@ -322,7 +347,7 @@ internal class AudioInput(
                     return@withContext
                 }
                 start("startStream")
-                _isStreamingFlow.emit(true)
+                isStreamingFlow.emit(true)
             }
         }
     }
@@ -344,7 +369,7 @@ internal class AudioInput(
                     return@withContext
                 }
                 start("startCapture")
-                _isCapturingFlow.emit(true)
+                isCapturingFlow.emit(true)
             }
         }
     }
@@ -385,7 +410,7 @@ internal class AudioInput(
                     Logger.w(TAG, "Stream is already stopped")
                     return@withContext
                 }
-                _isStreamingFlow.emit(false)
+                isStreamingFlow.emit(false)
                 if (isCapturingFlow.value) {
                     Logger.w(TAG, "Stopping capture before stopping stream")
                     return@withContext
@@ -411,7 +436,7 @@ internal class AudioInput(
                     Logger.w(TAG, "Capture is already stopped")
                     return@withContext
                 }
-                _isCapturingFlow.emit(false)
+                isCapturingFlow.emit(false)
                 if (isStreamingFlow.value) {
                     Logger.w(TAG, "Stopping stream before stopping capture")
                     return@withContext
@@ -448,7 +473,7 @@ internal class AudioInput(
 
         withContext(dispatcherProvider.default) {
             sourceMutex.withLock {
-                _isStreamingFlow.emit(false)
+                isStreamingFlow.emit(false)
                 try {
                     port.removeInput()
                 } catch (t: Throwable) {
@@ -493,12 +518,14 @@ internal class AudioInput(
         private const val TAG = "AudioInput"
     }
 
-    internal sealed class Config
+    internal sealed class Config {
+        /**
+         * @param onFrame receives each frame
+         */
+        internal data class Push(val onFrame: suspend (RawFrame) -> Unit) : Config()
 
-    internal class PushConfig(val onFrame: suspend (RawFrame) -> Unit) :
-        Config()
-
-    internal class CallbackConfig : Config()
+        internal object Callback : Config()
+    }
 }
 
 private sealed interface IAudioPort : Streamable, Releasable {
@@ -508,7 +535,7 @@ private sealed interface IAudioPort : Streamable, Releasable {
 
 private class PushAudioPort(
     audioFrameProcessor: AudioFrameProcessor,
-    config: PushConfig,
+    onFrame: suspend (RawFrame) -> Unit,
     bufferPool: ByteBufferPool,
     dispatcherProvider: IAudioDispatcherProvider
 ) : IAudioPort {
@@ -518,7 +545,7 @@ private class PushAudioPort(
     )
     private val audioPullPush = RawFramePullPush(
         audioFrameProcessor,
-        config.onFrame,
+        onFrame,
         bufferPool,
         processDispatcher
     )

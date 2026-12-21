@@ -19,13 +19,12 @@ import android.util.Log
 import androidx.core.net.toUri
 import io.github.thibaultbee.streampack.core.configuration.mediadescriptor.MediaDescriptor
 import io.github.thibaultbee.streampack.core.configuration.mediadescriptor.UriMediaDescriptor
-import io.github.thibaultbee.streampack.core.elements.sources.audio.audiorecord.MicrophoneSourceFactory
+import io.github.thibaultbee.streampack.core.elements.sources.AudioSources
 import io.github.thibaultbee.streampack.core.interfaces.releaseBlocking
 import io.github.thibaultbee.streampack.core.streamer.single.utils.SingleStreamerConfigUtils
 import io.github.thibaultbee.streampack.core.streamers.single.AudioOnlySingleStreamer
 import io.github.thibaultbee.streampack.core.utils.DeviceTest
 import io.github.thibaultbee.streampack.core.utils.FileUtils
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Test
@@ -36,9 +35,7 @@ import org.junit.runners.Parameterized
 class AudioOnlySingleStreamerStateTest(private val descriptor: MediaDescriptor) :
     DeviceTest(withCamera = false) {
     private val streamer by lazy {
-        runBlocking {
-            AudioOnlySingleStreamer(context, MicrophoneSourceFactory())
-        }
+        AudioOnlySingleStreamer(context, audioSource = AudioSources.microphone())
     }
 
     private val audioConfig by lazy { SingleStreamerConfigUtils.audioConfig(descriptor) }

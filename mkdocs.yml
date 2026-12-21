@@ -48,6 +48,7 @@ nav:
   - Advanced Guides:
       - Glossary: advanced/Glossary.md
       - Streamers:
+          - Pipeline architecture: advanced/PipelineArchitecture.md
           - Streamers: advanced/Streamers.md
           - Threading: advanced/Threading.md
       - Use Cases:
