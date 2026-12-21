@@ -19,15 +19,12 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.cancelAndJoin
-import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
-import kotlin.coroutines.AbstractCoroutineContextElement
-import kotlin.coroutines.CoroutineContext
 
 /**
- * Runs a streamer's init block (usually, setting its sources) in the background, so that creating
+ * Runs a streamer's init block (setting its initial sources) in the background, so that creating
  * a streamer doesn't suspend.
  *
  * The streamer creates it with its init block and calls [start] at the very end of its
@@ -36,9 +33,8 @@ import kotlin.coroutines.CoroutineContext
  * [cancelAndJoin] first thing in `release()`, so that the init block doesn't run after the
  * pipeline is released.
  *
- * The init block can call the streamer itself (`setCameraSource`, `setConfig`…): inside it,
- * [await] returns at once instead of waiting for the block, so it doesn't deadlock. This also holds
- * in coroutines the block starts with `withContext`, as they inherit its context.
+ * The init block must not call the streamer's waiting methods: they would wait for the block
+ * itself.
  *
  * A failure is reported in [throwableFlow], not thrown: the streamer stays usable.
  *
@@ -52,7 +48,7 @@ internal class StreamerInitializer(
     val throwableFlow: StateFlow<Throwable?>
         field = MutableStateFlow<Throwable?>(null)
 
-    private val job = coroutineScope.launch(InitBlock(this), start = CoroutineStart.LAZY) {
+    private val job = coroutineScope.launch(start = CoroutineStart.LAZY) {
         try {
             block()
         } catch (e: CancellationException) {
@@ -70,33 +66,12 @@ internal class StreamerInitializer(
     }
 
     /**
-     * Waits until the init block is done (or failed). Returns at once when called from the init
-     * block.
+     * Waits until the init block is done (or failed).
      */
-    suspend fun await() {
-        if (isInInitBlock()) {
-            return
-        }
-        job.join()
-    }
+    suspend fun await() = job.join()
 
     /**
      * Stops the init block and waits for it to stop.
-     *
-     * @throws IllegalStateException if called from the init block, which would wait for itself
      */
-    suspend fun cancelAndJoin() {
-        check(!isInInitBlock()) { "The streamer can't be released from its init block" }
-        job.cancelAndJoin()
-    }
-
-    private suspend fun isInInitBlock() = currentCoroutineContext()[InitBlock]?.owner === this
-
-    /**
-     * Marks the coroutines of an init block.
-     */
-    private class InitBlock(val owner: StreamerInitializer) :
-        AbstractCoroutineContextElement(InitBlock) {
-        companion object Key : CoroutineContext.Key<InitBlock>
-    }
+    suspend fun cancelAndJoin() = job.cancelAndJoin()
 }

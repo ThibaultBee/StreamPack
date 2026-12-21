@@ -2,56 +2,73 @@
 
 ## Setting Audio & Video Sources
 
-You can dynamically set or change the audio and video sources of your `Streamer` object with the
-`set*Source` extension functions.
+Give the initial sources to the streamer constructor, and set or change them at any time with
+`setAudioSource` and `setVideoSource`. The built-in sources are in `AudioSources`, `VideoSources`
+and `AudioVideoSources`.
 
 ```kotlin
-val streamer = SingleStreamer(context)
+// Initial sources: the constructor returns at once and sets them in the background
+val streamer = SingleStreamer(
+    context,
+    audioSource = AudioSources.microphone(),
+    videoSource = VideoSources.camera(context.defaultCameraId)
+)
 
-// Set microphone and camera sources
-streamer.setMicrophoneSource()
-streamer.setCameraSource(context.defaultCameraId)
+// Change a source later
+streamer.setVideoSource(VideoSources.camera(frontCameraId))
 ```
+
+The streamer's methods wait for the initial sources, so a source you set right after creating the
+streamer is never replaced by an initial one. If an initial source can't be set (for example,
+without the camera permission), the error is reported in `throwableFlow` and the streamer stays
+usable: set another source. Call `awaitInitialized()` before reading `audioInput` or `videoInput`
+directly.
 
 ### Available Sources
 
-**Audio:**
+**Audio** (`setAudioSource`):
 
-- [`setMicrophoneSource`](https://thibaultbee.github.io/StreamPack/api/streampack-core/io.github.thibaultbee.streampack.core.interfaces/set-microphone-source.html) (Standard device microphone)
-- [`setMediaProjectionAudioSource`](https://thibaultbee.github.io/StreamPack/api/streampack-core/io.github.thibaultbee.streampack.core.interfaces/set-media-projection-audio-source.html) (Screen audio recording, Android 10+)
+- [`AudioSources.microphone`](https://thibaultbee.github.io/StreamPack/api/streampack-core/io.github.thibaultbee.streampack.core.elements.sources/-audio-sources/microphone.html) (Standard device microphone)
+- [`AudioSources.playback`](https://thibaultbee.github.io/StreamPack/api/streampack-core/io.github.thibaultbee.streampack.core.elements.sources/-audio-sources/playback.html) (Screen audio recording, Android 10+)
 
-**Video:**
+**Video** (`setVideoSource`):
 
-- [`setCameraSource`](https://thibaultbee.github.io/StreamPack/api/streampack-core/io.github.thibaultbee.streampack.core.interfaces/set-camera-source.html) (Standard device camera)
-- [`setMediaProjectionVideoSource`](https://thibaultbee.github.io/StreamPack/api/streampack-core/io.github.thibaultbee.streampack.core.interfaces/set-media-projection-video-source.html) (Screen video recording)
-- [`setBitmapSource`](https://thibaultbee.github.io/StreamPack/api/streampack-core/io.github.thibaultbee.streampack.core.interfaces/set-bitmap-source.html) (Stream a static image)
+- [`VideoSources.camera`](https://thibaultbee.github.io/StreamPack/api/streampack-core/io.github.thibaultbee.streampack.core.elements.sources/-video-sources/camera.html) (Standard device camera)
+- [`VideoSources.screen`](https://thibaultbee.github.io/StreamPack/api/streampack-core/io.github.thibaultbee.streampack.core.elements.sources/-video-sources/screen.html) (Screen video recording)
+- [`VideoSources.bitmap`](https://thibaultbee.github.io/StreamPack/api/streampack-core/io.github.thibaultbee.streampack.core.elements.sources/-video-sources/bitmap.html) (Stream a static image)
 
-**Audio and video:**
+**Audio and video** (`setAudioVideoSource`):
 
-- [`setMediaProjectionAudioVideoSource`](https://thibaultbee.github.io/StreamPack/api/streampack-core/io.github.thibaultbee.streampack.core.interfaces/set-media-projection-audio-video-source.html) (Screen and audio playback recording from the same `MediaProjection`, Android 10+)
+- [`AudioVideoSources.screen`](https://thibaultbee.github.io/StreamPack/api/streampack-core/io.github.thibaultbee.streampack.core.elements.sources/-audio-video-sources/screen.html) (Screen and audio playback recording from the same `MediaProjection`, Android 10+)
+
+`setAudioVideoSource` isn't atomic: it sets the video source, then the audio source. If the audio
+source fails (for example, without the audio permission), the video source is already the new one
+while the audio source is still the previous one, and the exception is thrown.
 
 To provide your own linked audio and video sources (for example, a media player), implement
 `IAudioVideoSource.Factory` and call `setAudioVideoSource`.
 
 ```kotlin
 // Switch to a specific camera ID (often "0" for back, "1" for front but you should always query the camera list)
-streamer.setCameraSource("0")
+streamer.setVideoSource(VideoSources.camera("0"))
 
 // Use a specific microphone and audio effects
-streamer.setMicrophoneSource(
-    audioSource = MediaRecorder.AudioSource.MIC,
-    effects = setOf(AudioEffect.EFFECT_TYPE_NS)
+streamer.setAudioSource(
+    AudioSources.microphone(
+        audioSource = MediaRecorder.AudioSource.MIC,
+        effects = setOf(AudioEffect.EFFECT_TYPE_NS)
+    )
 )
 
 // Capture the screen and the audio playback from a `MediaProjection`
-streamer.setMediaProjectionAudioVideoSource(mediaProjection)
+streamer.setAudioVideoSource(AudioVideoSources.screen(mediaProjection))
 
 // Set a static image/bitmap as the video source (useful for "stream starting soon" screens)
 val bitmap = BitmapFactory.decodeResource(context.resources, R.drawable.holding_image)
-streamer.setBitmapSource(bitmap)
+streamer.setVideoSource(VideoSources.bitmap(bitmap))
 ```
 
-!!! note "The built-in source factories (`CameraSourceFactory`, `MicrophoneSourceFactory`,...) are internal. Use the `set*Source` extensions above instead."
+!!! note "The built-in source factories (`CameraSourceFactory`, `MicrophoneSourceFactory`,...) are internal. Use `AudioSources`, `VideoSources` and `AudioVideoSources` instead."
 
 ### Custom Sources
 

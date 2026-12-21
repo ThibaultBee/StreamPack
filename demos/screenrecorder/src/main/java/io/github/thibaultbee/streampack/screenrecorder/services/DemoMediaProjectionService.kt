@@ -25,10 +25,9 @@ import android.os.Bundle
 import androidx.annotation.RequiresPermission
 import androidx.core.app.NotificationCompat
 import androidx.lifecycle.lifecycleScope
+import io.github.thibaultbee.streampack.core.elements.sources.AudioSources
 import io.github.thibaultbee.streampack.core.interfaces.ICloseableStreamer
 import io.github.thibaultbee.streampack.core.interfaces.IWithAudioSource
-import io.github.thibaultbee.streampack.core.interfaces.setMediaProjectionAudioSource
-import io.github.thibaultbee.streampack.core.interfaces.setMicrophoneSource
 import io.github.thibaultbee.streampack.core.streamers.dual.IVideoDualStreamer
 import io.github.thibaultbee.streampack.core.streamers.orientation.IRotationProvider
 import io.github.thibaultbee.streampack.core.streamers.single.ISingleStreamer
@@ -77,7 +76,7 @@ class DemoMediaProjectionService : MediaProjectionService<ISingleStreamer>(
              */
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                streamer.setMediaProjectionAudioSource(mediaProjection)
+                streamer.setAudioSource(AudioSources.playback(mediaProjection))
             } else {
                 throw UnsupportedOperationException(
                     "Media projection audio source is not supported on this version of Android"
@@ -87,7 +86,7 @@ class DemoMediaProjectionService : MediaProjectionService<ISingleStreamer>(
             /**
              * For microphone as audio source.
              */
-            streamer.setMicrophoneSource()
+            streamer.setAudioSource(AudioSources.microphone())
         } else {
             throw IllegalArgumentException(
                 "Audio source $audioSource is not supported. Use $AUDIO_SOURCE_MEDIA_PROJECTION_KEY or $AUDIO_SOURCE_MICROPHONE_KEY"

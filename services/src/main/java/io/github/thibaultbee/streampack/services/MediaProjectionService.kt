@@ -28,12 +28,12 @@ import android.os.Bundle
 import android.os.IBinder
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
+import io.github.thibaultbee.streampack.core.elements.sources.AudioSources
+import io.github.thibaultbee.streampack.core.elements.sources.VideoSources
 import io.github.thibaultbee.streampack.core.elements.sources.mediaprojection.IMediaProjectionSource
 import io.github.thibaultbee.streampack.core.interfaces.IStreamer
 import io.github.thibaultbee.streampack.core.interfaces.IWithAudioSource
 import io.github.thibaultbee.streampack.core.interfaces.IWithVideoSource
-import io.github.thibaultbee.streampack.core.interfaces.setMediaProjectionAudioSource
-import io.github.thibaultbee.streampack.core.interfaces.setMediaProjectionVideoSource
 import io.github.thibaultbee.streampack.core.utils.extensions.getMediaProjection
 import io.github.thibaultbee.streampack.services.utils.StreamerFactory
 
@@ -117,7 +117,7 @@ abstract class MediaProjectionService<T : IStreamer>(
     /**
      * Sets the default video source on a streamer that has no video source yet.
      *
-     * By default, the screen is used as video source (see [setMediaProjectionVideoSource]).
+     * By default, the screen is used as video source (see [VideoSources.screen]).
      * Override it to use another video source (with [IWithVideoSource.setVideoSource] or one of the
      * `set*Source` extensions) or to leave the streamer without video source (do nothing).
      *
@@ -130,14 +130,14 @@ abstract class MediaProjectionService<T : IStreamer>(
         mediaProjection: MediaProjection,
         extras: Bundle
     ) {
-        streamer.setMediaProjectionVideoSource(mediaProjection)
+        streamer.setVideoSource(VideoSources.screen(mediaProjection))
     }
 
     /**
      * Sets the default audio source on a streamer that has no audio source yet.
      *
-     * For example, use [setMediaProjectionAudioSource] to capture the audio playback or
-     * [io.github.thibaultbee.streampack.core.interfaces.setMicrophoneSource] to capture the
+     * For example, use [AudioSources.playback] to capture the audio playback or
+     * [io.github.thibaultbee.streampack.core.elements.sources.AudioSources.microphone] to capture the
      * microphone. Do nothing to leave the streamer without audio source.
      *
      * @param streamer the streamer of the service
@@ -174,7 +174,7 @@ abstract class MediaProjectionService<T : IStreamer>(
         if (streamer is IWithVideoSource) {
             val videoSource = streamer.videoInput.sourceFlow.value
             if (videoSource is IMediaProjectionSource) {
-                streamer.setMediaProjectionVideoSource(mediaProjection)
+                streamer.setVideoSource(VideoSources.screen(mediaProjection))
             } else if (videoSource == null) {
                 setDefaultVideoSource(streamer, mediaProjection, extras)
             }
@@ -184,7 +184,7 @@ abstract class MediaProjectionService<T : IStreamer>(
             val audioSource = streamer.audioInput.sourceFlow.value
             if (audioSource is IMediaProjectionSource) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    streamer.setMediaProjectionAudioSource(mediaProjection)
+                    streamer.setAudioSource(AudioSources.playback(mediaProjection))
                 } else {
                     throw UnsupportedOperationException(
                         "Media projection audio source is not supported on this version of Android"

@@ -24,11 +24,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.viewinterop.AndroidView
 import io.github.thibaultbee.streampack.compose.utils.BitmapUtils
+import io.github.thibaultbee.streampack.core.elements.sources.VideoSources
 import io.github.thibaultbee.streampack.core.elements.sources.camera.CameraSettings
 import io.github.thibaultbee.streampack.core.elements.sources.camera.CameraSettings.FocusMetering.Companion.DEFAULT_AUTO_CANCEL_DURATION
 import io.github.thibaultbee.streampack.core.elements.sources.video.IPreviewableSource
 import io.github.thibaultbee.streampack.core.interfaces.IWithVideoSource
-import io.github.thibaultbee.streampack.core.interfaces.setBitmapSource
 import io.github.thibaultbee.streampack.core.logger.Logger
 import io.github.thibaultbee.streampack.core.streamers.single.SingleStreamer
 import io.github.thibaultbee.streampack.ui.views.PreviewView
@@ -103,10 +103,12 @@ fun PreviewScreenSourcePreview() {
     val context = LocalContext.current
     val streamer = SingleStreamer(context)
     LaunchedEffect(Unit) {
-        streamer.setBitmapSource(
-            BitmapUtils.createImage(
-                1280,
-                720
+        streamer.setVideoSource(
+            VideoSources.bitmap(
+                BitmapUtils.createImage(
+                    1280,
+                    720
+                )
             )
         )
     }

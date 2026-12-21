@@ -49,6 +49,8 @@ import io.github.thibaultbee.streampack.core.elements.endpoints.MediaSinkType
 import io.github.thibaultbee.streampack.core.elements.metrics.WithEndpointMetrics
 import io.github.thibaultbee.streampack.core.elements.metrics.metricsFlow
 import io.github.thibaultbee.streampack.core.elements.metrics.writtenBitrateInBps
+import io.github.thibaultbee.streampack.core.elements.sources.AudioSources
+import io.github.thibaultbee.streampack.core.elements.sources.VideoSources
 import io.github.thibaultbee.streampack.core.elements.sources.camera.CameraSettings
 import io.github.thibaultbee.streampack.core.elements.sources.camera.ICameraSource
 import io.github.thibaultbee.streampack.core.elements.sources.camera.extensions.cameraManager
@@ -56,9 +58,6 @@ import io.github.thibaultbee.streampack.core.elements.sources.camera.extensions.
 import io.github.thibaultbee.streampack.core.elements.sources.video.IVideoSource
 import io.github.thibaultbee.streampack.core.interfaces.IWithVideoSource
 import io.github.thibaultbee.streampack.core.interfaces.releaseBlocking
-import io.github.thibaultbee.streampack.core.interfaces.setBitmapSource
-import io.github.thibaultbee.streampack.core.interfaces.setCameraSource
-import io.github.thibaultbee.streampack.core.interfaces.setMicrophoneSource
 import io.github.thibaultbee.streampack.core.regulator.controllers.intervalBitrateRegulatorControllerFactory
 import io.github.thibaultbee.streampack.core.streamers.single.IAudioSingleStreamer
 import io.github.thibaultbee.streampack.core.streamers.single.IVideoSingleStreamer
@@ -279,7 +278,7 @@ class PreviewViewModel(private val application: Application) : ObservableViewMod
                             "Audio is disabled"
                         )
                     if (streamer.audioInput.sourceFlow.value == null) {
-                        streamer.setMicrophoneSource()
+                        streamer.setAudioSource(AudioSources.microphone())
                     } else {
                         Log.i(TAG, "Camera source already set")
                     }
@@ -297,7 +296,7 @@ class PreviewViewModel(private val application: Application) : ObservableViewMod
             videoSourceMutex.withLock {
                 streamer?.let {
                     if (it.videoInput.sourceFlow.value == null) {
-                        it.setCameraSource(defaultCameraId)
+                        it.setVideoSource(VideoSources.camera(defaultCameraId))
                     } else {
                         Log.i(TAG, "Camera source already set")
                     }
@@ -424,7 +423,7 @@ class PreviewViewModel(private val application: Application) : ObservableViewMod
         viewModelScope.launch(defaultDispatcher) {
             videoSourceMutex.withLock {
                 Log.i(TAG, "Switch video source to Camera $cameraId")
-                streamer?.setCameraSource(cameraId)
+                streamer?.setVideoSource(VideoSources.camera(cameraId))
             }
         }
     }
@@ -440,7 +439,7 @@ class PreviewViewModel(private val application: Application) : ObservableViewMod
                 }
 
                 Log.i(TAG, "Switch video source to default Camera")
-                streamer?.setCameraSource(defaultCameraId)
+                streamer?.setVideoSource(VideoSources.camera(defaultCameraId))
             }
         }
     }
@@ -449,7 +448,7 @@ class PreviewViewModel(private val application: Application) : ObservableViewMod
         viewModelScope.launch(defaultDispatcher) {
             videoSourceMutex.withLock {
                 Log.i(TAG, "Switch video source to Bitmap")
-                streamer?.setBitmapSource(testBitmap)
+                streamer?.setVideoSource(VideoSources.bitmap(testBitmap))
             }
         }
     }

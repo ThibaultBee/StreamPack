@@ -83,8 +83,8 @@ class MyService : MediaProjectionService<ISingleStreamer>(/* ... */) {
         extras: Bundle
     ) {
         // Audio playback (Android 10+)
-        streamer.setMediaProjectionAudioSource(mediaProjection)
-        // Or the microphone: streamer.setMicrophoneSource()
+        streamer.setAudioSource(AudioSources.playback(mediaProjection))
+        // Or the microphone: streamer.setAudioSource(AudioSources.microphone())
         // Or do nothing for no audio
     }
 }

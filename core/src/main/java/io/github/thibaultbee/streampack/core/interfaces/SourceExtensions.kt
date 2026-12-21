@@ -16,133 +16,34 @@
 package io.github.thibaultbee.streampack.core.interfaces
 
 import android.Manifest
-import android.graphics.Bitmap
-import android.media.MediaRecorder
-import android.media.projection.MediaProjection
-import android.os.Build
 import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.TextureView
-import androidx.annotation.RequiresApi
 import androidx.annotation.RequiresPermission
+import io.github.thibaultbee.streampack.core.elements.sources.AudioVideoSources
 import io.github.thibaultbee.streampack.core.elements.sources.IAudioVideoSource
-import io.github.thibaultbee.streampack.core.elements.sources.audiorecord.AudioRecordSourceFactory
-import io.github.thibaultbee.streampack.core.elements.sources.bitmap.BitmapSourceFactory
-import io.github.thibaultbee.streampack.core.elements.sources.camera.CameraSourceFactory
-import io.github.thibaultbee.streampack.core.elements.sources.mediaprojection.MediaProjectionAudioSourceFactory
-import io.github.thibaultbee.streampack.core.elements.sources.mediaprojection.MediaProjectionAudioVideoSourceFactory
-import io.github.thibaultbee.streampack.core.elements.sources.mediaprojection.MediaProjectionVideoSourceFactory
-import io.github.thibaultbee.streampack.core.elements.sources.microphone.MicrophoneSourceFactory
 import io.github.thibaultbee.streampack.core.elements.sources.video.IPreviewableSource
-import io.github.thibaultbee.streampack.core.elements.utils.AudioSourceValue
-import io.github.thibaultbee.streampack.core.elements.utils.RotationValue
-import java.util.UUID
-
-/**
- * Sets the device microphone as the new audio source.
- *
- * @param audioSource the [MediaRecorder.AudioSource] to use. By default, it is [MediaRecorder.AudioSource.CAMCORDER].
- * @param effects the audio effects to apply if available on the device. By default, acoustic echo
- * canceler ([android.media.audiofx.AudioEffect.EFFECT_TYPE_AEC]) and noise suppressor
- * ([android.media.audiofx.AudioEffect.EFFECT_TYPE_NS]).
- */
-@RequiresPermission(Manifest.permission.RECORD_AUDIO)
-suspend fun IWithAudioSource.setMicrophoneSource(
-    @AudioSourceValue audioSource: Int = MediaRecorder.AudioSource.CAMCORDER,
-    effects: Set<UUID> = AudioRecordSourceFactory.defaultAudioEffects
-) {
-    setAudioSource(MicrophoneSourceFactory(audioSource, effects))
-}
-
-/**
- * Sets the audio playback captured from the [MediaProjection] as the new audio source.
- *
- * @param mediaProjection the media projection
- * @param effects the audio effects to apply if available on the device. By default, acoustic echo
- * canceler ([android.media.audiofx.AudioEffect.EFFECT_TYPE_AEC]) and noise suppressor
- * ([android.media.audiofx.AudioEffect.EFFECT_TYPE_NS]).
- */
-@RequiresApi(Build.VERSION_CODES.Q)
-@RequiresPermission(Manifest.permission.RECORD_AUDIO)
-suspend fun IWithAudioSource.setMediaProjectionAudioSource(
-    mediaProjection: MediaProjection,
-    effects: Set<UUID> = AudioRecordSourceFactory.defaultAudioEffects
-) {
-    setAudioSource(MediaProjectionAudioSourceFactory(mediaProjection, effects))
-}
-
-/**
- * Sets the camera [cameraId] as the new video source.
- *
- * Use [io.github.thibaultbee.streampack.core.elements.sources.camera.extensions.defaultCameraId]
- * to get the default camera id.
- *
- * @param cameraId the camera id
- */
-@RequiresPermission(Manifest.permission.CAMERA)
-suspend fun IWithVideoSource.setCameraSource(cameraId: String) {
-    setVideoSource(CameraSourceFactory(cameraId))
-}
-
-/**
- * Sets the [Bitmap] as the new video source.
- *
- * @param bitmap the [Bitmap] to stream
- */
-suspend fun IWithVideoSource.setBitmapSource(bitmap: Bitmap) {
-    setVideoSource(BitmapSourceFactory(bitmap))
-}
-
-/**
- * Sets the screen captured from the [MediaProjection] as the new video source.
- *
- * @param mediaProjection the media projection
- * @param overrideRotation the rotation in [Surface] rotation ([Surface.ROTATION_0], ...) to force
- * on the media projection surface. If null, the rotation is taken from the device orientation.
- */
-suspend fun IWithVideoSource.setMediaProjectionVideoSource(
-    mediaProjection: MediaProjection,
-    @RotationValue overrideRotation: Int? = null
-) {
-    setVideoSource(MediaProjectionVideoSourceFactory(mediaProjection, overrideRotation))
-}
 
 /**
  * Sets both the audio and the video sources from a single [IAudioVideoSource.Factory].
  *
- * The video source is set first, then the audio source. Audio and video are still handled by
- * independent inputs: if setting the audio source fails, the video source stays the new one.
+ * ```
+ * streamer.setAudioVideoSource(AudioVideoSources.screen(mediaProjection))
+ * ```
  *
- * @param audioVideoSourceFactory the factory that provides the linked audio and video sources
+ * It isn't atomic. The video source is set first, then the audio source, on independent inputs: if
+ * setting the audio source fails (for example, without the audio permission), the video source is
+ * already the new one while the audio source is still the previous one. The exception is thrown;
+ * set the audio source again to finish the switch, or set the previous video source back.
+ *
+ * @param audioVideoSourceFactory the factory that provides the linked audio and video sources, for
+ * example from [AudioVideoSources]
  */
 suspend fun <T> T.setAudioVideoSource(audioVideoSourceFactory: IAudioVideoSource.Factory)
         where T : IWithAudioSource, T : IWithVideoSource {
     setVideoSource(audioVideoSourceFactory.videoSourceFactory)
     setAudioSource(audioVideoSourceFactory.audioSourceFactory)
-}
-
-/**
- * Sets the screen and the audio playback captured from the same [MediaProjection] as the new
- * video and audio sources.
- *
- * @param mediaProjection the media projection
- * @param overrideRotation the rotation in [Surface] rotation ([Surface.ROTATION_0], ...) to force
- * on the media projection surface. If null, the rotation is taken from the device orientation.
- * @param effects the audio effects to apply if available on the device. By default, acoustic echo
- * canceler ([android.media.audiofx.AudioEffect.EFFECT_TYPE_AEC]) and noise suppressor
- * ([android.media.audiofx.AudioEffect.EFFECT_TYPE_NS]).
- */
-@RequiresApi(Build.VERSION_CODES.Q)
-@RequiresPermission(Manifest.permission.RECORD_AUDIO)
-suspend fun <T> T.setMediaProjectionAudioVideoSource(
-    mediaProjection: MediaProjection,
-    @RotationValue overrideRotation: Int? = null,
-    effects: Set<UUID> = AudioRecordSourceFactory.defaultAudioEffects
-) where T : IWithAudioSource, T : IWithVideoSource {
-    setAudioVideoSource(
-        MediaProjectionAudioVideoSourceFactory(mediaProjection, overrideRotation, effects)
-    )
 }
 
 /**

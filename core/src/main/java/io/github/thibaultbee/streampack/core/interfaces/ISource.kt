@@ -15,6 +15,8 @@
  */
 package io.github.thibaultbee.streampack.core.interfaces
 
+import io.github.thibaultbee.streampack.core.elements.sources.AudioSources
+import io.github.thibaultbee.streampack.core.elements.sources.VideoSources
 import io.github.thibaultbee.streampack.core.elements.sources.audio.IAudioSource
 import io.github.thibaultbee.streampack.core.elements.sources.video.IVideoSource
 import io.github.thibaultbee.streampack.core.pipelines.inputs.IAudioInput
@@ -31,6 +33,10 @@ interface IWithAudioSource {
 
     /**
      * Sets a new audio source.
+     *
+     * For the built-in sources, see [AudioSources] (for example,
+     * `setAudioSource(AudioSources.microphone())`). For your own source, implement
+     * [IAudioSource.Factory].
      *
      * @param audioSourceFactory The new audio source factory.
      */
@@ -53,8 +59,9 @@ interface IWithVideoSource {
      *
      * The previous video source will be released unless its preview is still running.
      *
-     * For built-in sources, prefer the dedicated extensions: [setCameraSource], [setBitmapSource]
-     * and [setMediaProjectionVideoSource]. Use this method for your own [IVideoSource.Factory].
+     * For the built-in sources, see [VideoSources] (for example,
+     * `setVideoSource(VideoSources.camera(cameraId))`). For your own source, implement
+     * [IVideoSource.Factory].
      *
      * @param videoSourceFactory The new video source factory.
      */
