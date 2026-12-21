@@ -29,13 +29,13 @@ import kotlinx.coroutines.flow.update
  */
 sealed interface SourceState {
     /**
-     * Whether the source is running: frames are delivered, maybe silent (see
-     * [Reason.SILENCED]).
+     * Whether the source is running, even if it delivers silence (see [Reason.SILENCED]) or no
+     * frames for now (see [Reason.PAUSED]).
      */
     val isStreaming: Boolean
         get() = when (this) {
             Streaming -> true
-            is Interrupted -> reason == Reason.SILENCED
+            is Interrupted -> reason == Reason.SILENCED || reason == Reason.PAUSED
             else -> false
         }
 
@@ -57,8 +57,8 @@ sealed interface SourceState {
     /**
      * The source is temporarily unavailable: it may recover on its own or after a retry.
      *
-     * Except for [Reason.SILENCED], the source has stopped. The state is kept until the next
-     * start.
+     * Except for [Reason.SILENCED] and [Reason.PAUSED], the source has stopped. The state is kept
+     * until the next start.
      *
      * @param reason why the source is interrupted
      */
@@ -88,6 +88,11 @@ sealed interface SourceState {
         SILENCED,
 
         /**
+         * No frames for now (for example, the screen is off). It resumes on its own.
+         */
+        PAUSED,
+
+        /**
          * The device is disabled by a device policy.
          */
         DISABLED_BY_POLICY,
@@ -101,7 +106,7 @@ sealed interface SourceState {
 }
 
 /**
- * Sets [SourceState.Idle] after a normal stop. An [SourceState.Interrupted] (except silenced) or
+ * Sets [SourceState.Idle] after a normal stop. An [SourceState.Interrupted] (except silenced or paused) or
  * [SourceState.Error] state is kept, so the reason survives the pipeline stopping the input.
  */
 internal fun MutableStateFlow<SourceState>.setStopped() {

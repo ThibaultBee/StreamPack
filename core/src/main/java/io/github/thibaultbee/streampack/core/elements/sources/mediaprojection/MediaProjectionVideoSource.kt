@@ -79,6 +79,13 @@ internal class MediaProjectionVideoSource(
         override fun onPaused() {
             super.onPaused()
             Logger.i(TAG, "Virtual display paused")
+            stateFlow.compareAndSet(SourceState.Streaming, PAUSED)
+        }
+
+        override fun onResumed() {
+            super.onResumed()
+            Logger.i(TAG, "Virtual display resumed")
+            stateFlow.compareAndSet(PAUSED, SourceState.Streaming)
         }
 
         override fun onStopped() {
@@ -202,5 +209,7 @@ internal class MediaProjectionVideoSource(
         private const val TAG = "MediaProjectionVideo"
 
         private const val VIRTUAL_DISPLAY_NAME = "StreamPackScreenSource"
+
+        private val PAUSED = SourceState.Interrupted(SourceState.Reason.PAUSED)
     }
 }
