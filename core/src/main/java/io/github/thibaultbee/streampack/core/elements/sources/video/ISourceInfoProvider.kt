@@ -16,42 +16,11 @@
 package io.github.thibaultbee.streampack.core.elements.sources.video
 
 import android.util.Size
-import androidx.annotation.IntRange
-import io.github.thibaultbee.streampack.core.elements.utils.RotationValue
 
 /**
- * Interface to get the orientation of the capture surface.
- * These information are used to rotate the frames in the codec surface if the source needs to be rotated.
- * It might not be the case for certain sources.
+ * Interface to get the orientation of a source and the size of the surface it needs.
  */
-interface ISourceInfoProvider {
-    /**
-     * Orientation in degrees of the source.
-     * For camera, it is the sensor orientation.
-     * To follow device rotation use, it is the current device rotation.
-     * Expected values: 0, 90, 180, 270.
-     */
-    @get:IntRange(from = 0, to = 359)
-    val rotationDegrees: Int
-
-    /**
-     * True if the source is natively mirrored.
-     */
-    val isMirror: Boolean
-
-    /**
-     * Calculates the relative rotation between the source and the destination.
-     *
-     * @param targetRotation rotation of the destination (Surface.ROTATION_0, Surface.ROTATION_90, Surface.ROTATION_180 or Surface.ROTATION_270).
-     * @param requiredMirroring true if the destination requires mirroring.
-     * @return relative rotation between the source and the destination.
-     */
-    @IntRange(from = 0, to = 359)
-    fun getRelativeRotationDegrees(
-        @RotationValue targetRotation: Int,
-        requiredMirroring: Boolean
-    ): Int = 0
-
+interface ISourceInfoProvider : ISourceOrientation {
     /**
      * Gets the size of the surface to allocate to display the source.
      *

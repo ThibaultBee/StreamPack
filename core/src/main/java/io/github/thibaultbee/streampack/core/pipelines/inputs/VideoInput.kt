@@ -22,13 +22,16 @@ import androidx.annotation.IntRange
 import io.github.thibaultbee.streampack.core.elements.interfaces.ISnapshotable
 import io.github.thibaultbee.streampack.core.elements.processing.video.ISurfaceProcessor
 import io.github.thibaultbee.streampack.core.elements.processing.video.ISurfaceProcessorInternal
+import io.github.thibaultbee.streampack.core.elements.processing.video.SurfaceInputInfo
 import io.github.thibaultbee.streampack.core.elements.processing.video.outputs.ISurfaceOutput
 import io.github.thibaultbee.streampack.core.elements.processing.video.outputs.SurfaceOutput
 import io.github.thibaultbee.streampack.core.elements.sources.SourceState
 import io.github.thibaultbee.streampack.core.elements.sources.camera.CameraSource
 import io.github.thibaultbee.streampack.core.elements.sources.camera.CameraSourceFactory
 import io.github.thibaultbee.streampack.core.elements.sources.video.IPreviewableSource
+import io.github.thibaultbee.streampack.core.elements.sources.video.IReplaceableSurfaceSourceInternal
 import io.github.thibaultbee.streampack.core.elements.sources.video.ISourceInfoProvider
+import io.github.thibaultbee.streampack.core.elements.sources.video.ISurfaceOutputReplacer
 import io.github.thibaultbee.streampack.core.elements.sources.video.ISurfaceSourceInternal
 import io.github.thibaultbee.streampack.core.elements.sources.video.IVideoSource
 import io.github.thibaultbee.streampack.core.elements.sources.video.IVideoSourceInternal
@@ -40,13 +43,13 @@ import io.github.thibaultbee.streampack.core.pipelines.IVideoDispatcherProvider
 import io.github.thibaultbee.streampack.core.pipelines.outputs.SurfaceDescriptor
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -130,7 +133,6 @@ internal class VideoInput(
 ) : IVideoInput {
     private val coroutineScope = CoroutineScope(dispatcherProvider.default)
     private var isStreamingJob = ConflatedJob()
-    private var infoProviderJob = ConflatedJob()
 
     private var isReleaseRequested = AtomicBoolean(false)
 
@@ -243,22 +245,6 @@ internal class VideoInput(
                     TAG, "Video source configuration is not set"
                 )
 
-                infoProviderJob += coroutineScope.launch {
-                    /**
-                     * First emission is the current value, we skip it.
-                     */
-                    newVideoSource.infoProviderFlow.drop(1).collect { infoProvider ->
-                        try {
-                            updateOutputSurfaces(infoProvider)
-                        } catch (t: Throwable) {
-                            Logger.w(
-                                TAG,
-                                "setVideoSource: Can't update output surfaces after info provider changed: ${t.message}"
-                            )
-                        }
-                    }
-                }
-
                 // Start new video source
                 if (isStreaming) {
                     Logger.e(TAG, "Starting new video source streaming")
@@ -271,8 +257,6 @@ internal class VideoInput(
                         )
                     }
 
-                    updateOutputSurfacesUnsafe(newVideoSource.infoProviderFlow.value)
-
                     try {
                         newVideoSource.startStream()
                     } catch (t: Throwable) {
@@ -282,8 +266,6 @@ internal class VideoInput(
                         )
                         throw t
                     }
-                } else {
-                    updateOutputSurfacesUnsafe(newVideoSource.infoProviderFlow.value)
                 }
 
                 isStreamingJob += coroutineScope.launch {
@@ -388,7 +370,6 @@ internal class VideoInput(
                     videoSourceInternal.resetOutput()
                 }
                 currentSurfaceProcessor.removeInputSurface(it)
-                updateOutputSurfacesUnsafe(videoSourceConfig = videoConfig)
                 addSourceSurface(
                     videoConfig,
                     currentSurfaceProcessor,
@@ -405,17 +386,71 @@ internal class VideoInput(
     ) {
         // Adds surface processor input
         if (videoSource is ISurfaceSourceInternal) {
-            videoSource.setOutput(
-                surfaceProcessor.createInputSurface(
-                    videoSource.infoProviderFlow.value.getSurfaceSize(
-                        videoSourceConfig.resolution
-                    ), videoSource.timebase
-                )
+            val surface = surfaceProcessor.createInputSurface(
+                buildInputInfo(videoSource.infoProvider, videoSourceConfig),
+                videoSource.timebase
             )
+            if (videoSource is IReplaceableSurfaceSourceInternal) {
+                videoSource.outputReplacer = ISurfaceOutputReplacer { infoProvider, switchOutput ->
+                    replaceSourceSurface(videoSource, infoProvider, switchOutput)
+                }
+            }
+            videoSource.setOutput(surface)
         } else {
             Logger.w(TAG, "Video source is not a surface source")
         }
     }
+
+    /**
+     * Moves a source that changes while it streams to a new input surface.
+     *
+     * The info belongs to the input surface: the frames of the previous surface keep the previous
+     * one.
+     *
+     * @param switchOutput see [ISurfaceOutputReplacer.replaceOutput]
+     */
+    private suspend fun replaceSourceSurface(
+        videoSource: ISurfaceSourceInternal,
+        infoProvider: ISourceInfoProvider,
+        switchOutput: suspend (Surface) -> Unit
+    ) {
+        sourceMutex.withLock {
+            val sourceConfig = sourceConfig
+            val previousSurface = videoSource.getOutput()
+            if (isReleaseRequested.get() || (source !== videoSource)
+                || (sourceConfig == null) || (previousSurface == null)
+            ) {
+                Logger.w(TAG, "Video source is not used anymore or has no output, skipping")
+                return
+            }
+
+            /**
+             * The processor only quits its thread once all its input surfaces are removed: none
+             * must be left behind if the source is released meanwhile.
+             */
+            withContext(NonCancellable) {
+                val newSurface = processor.createInputSurface(
+                    buildInputInfo(infoProvider, sourceConfig),
+                    videoSource.timebase
+                )
+                try {
+                    switchOutput(newSurface)
+                } catch (t: Throwable) {
+                    processor.removeInputSurface(newSurface)
+                    throw t
+                }
+                processor.removeInputSurface(previousSurface)
+            }
+        }
+    }
+
+    private fun buildInputInfo(
+        infoProvider: ISourceInfoProvider,
+        videoSourceConfig: VideoSourceConfig
+    ) = SurfaceInputInfo(
+        infoProvider.getSurfaceSize(videoSourceConfig.resolution),
+        infoProvider
+    )
 
     private suspend fun buildSurfaceProcessor(videoSourceConfig: VideoSourceConfig): ISurfaceProcessorInternal {
         val newSurfaceProcessor =
@@ -438,10 +473,7 @@ internal class VideoInput(
         }
 
         // Re-adds output surfaces to the new processor (`processor` is still the previous one)
-        addOutputSurfacesUnsafe(
-            videoSourceConfig = videoSourceConfig,
-            surfaceProcessor = newSurfaceProcessor
-        )
+        addOutputSurfacesUnsafe(newSurfaceProcessor)
 
         return newSurfaceProcessor
     }
@@ -482,32 +514,24 @@ internal class VideoInput(
      *
      * Use it for additional processing.
      *
-     * @param infoProvider the source info provider
-     * @param videoSourceConfig the source configuration
+     * It does not depend on the source: the source info comes with each frame, from its input
+     * surface.
+     *
      * @param outputSurface the output surface to draw into
      */
-    private fun buildSurfaceOutput(
-        infoProvider: ISourceInfoProvider,
-        videoSourceConfig: VideoSourceConfig,
-        outputSurface: VideoOutputSurface
-    ): ISurfaceOutput {
-        val sourceResolution = infoProvider.getSurfaceSize(
-            videoSourceConfig.resolution // build surface output is only called after config is set
-        )
+    private fun buildSurfaceOutput(outputSurface: VideoOutputSurface): ISurfaceOutput {
         return SurfaceOutput(
             outputSurface.descriptor,
             outputSurface.isEnabled,
-            sourceResolution,
-            outputSurface.isMirroringRequired,
-            infoProvider
+            outputSurface.isMirroringRequired
         )
     }
 
     /**
      * Adds an output surface to the processor.
      *
-     * If the source configuration or the source info provider is not set yet, the surface is not
-     * added now: it will be added from [onUpdateOutputSurface] once they are set.
+     * If the source configuration is not set yet, the surface is not added now: it will be added
+     * from [onUpdateOutputSurface] once it is set, with the processor built for it.
      */
     internal suspend fun addOutputSurface(outputSurface: VideoOutputSurface) {
         if (isReleaseRequested.get()) {
@@ -518,18 +542,11 @@ internal class VideoInput(
             if (isReleaseRequested.get()) {
                 throw IllegalStateException("Input is released")
             }
-            val sourceConfig = sourceConfig
-            val infoProvider = source?.infoProviderFlow?.value
-            if ((sourceConfig == null) || (infoProvider == null)) {
-                Logger.w(
-                    TAG,
-                    "Video source configuration or info provider is not set, can't add output surface"
-                )
+            if (!withConfig) {
+                Logger.w(TAG, "Video source configuration is not set, can't add output surface")
                 return
             }
-            addOutputSurfaceUnsafe(
-                buildSurfaceOutput(infoProvider, sourceConfig, outputSurface)
-            )
+            addOutputSurfaceUnsafe(buildSurfaceOutput(outputSurface))
         }
     }
 
@@ -544,49 +561,9 @@ internal class VideoInput(
         }
     }
 
-    private suspend fun addOutputSurfacesUnsafe(
-        infoProvider: ISourceInfoProvider? = source?.infoProviderFlow?.value,
-        videoSourceConfig: VideoSourceConfig? = sourceConfig,
-        surfaceProcessor: ISurfaceProcessorInternal = processor
-    ) {
-        if ((videoSourceConfig == null) || (infoProvider == null)) {
-            Logger.w(
-                TAG,
-                "Video source configuration or info provider is not set, can't add output surface"
-            )
-            return
-        }
-
-        val surfaces = onUpdateOutputSurface()
-        surfaces.forEach { outputSurface ->
-            addOutputSurfaceUnsafe(
-                buildSurfaceOutput(infoProvider, videoSourceConfig, outputSurface),
-                surfaceProcessor
-            )
-        }
-    }
-
-    private suspend fun updateOutputSurfacesUnsafe(
-        infoProvider: ISourceInfoProvider? = source?.infoProviderFlow?.value,
-        videoSourceConfig: VideoSourceConfig? = sourceConfig
-    ) {
-        processor.removeAllOutputSurfaces()
-        addOutputSurfacesUnsafe(infoProvider, videoSourceConfig)
-    }
-
-    private suspend fun updateOutputSurfaces(
-        infoProvider: ISourceInfoProvider? = source?.infoProviderFlow?.value,
-        videoSourceConfig: VideoSourceConfig? = sourceConfig
-    ) {
-        if (isReleaseRequested.get()) {
-            throw IllegalStateException("Input is released")
-        }
-
-        sourceMutex.withLock {
-            if (isReleaseRequested.get()) {
-                throw IllegalStateException("Input is released")
-            }
-            updateOutputSurfacesUnsafe(infoProvider, videoSourceConfig)
+    private suspend fun addOutputSurfacesUnsafe(surfaceProcessor: ISurfaceProcessorInternal) {
+        onUpdateOutputSurface().forEach { outputSurface ->
+            addOutputSurfaceUnsafe(buildSurfaceOutput(outputSurface), surfaceProcessor)
         }
     }
 
@@ -761,7 +738,6 @@ internal class VideoInput(
                 }
 
                 isStreamingJob.cancel()
-                infoProviderJob.cancel()
             }
             coroutineScope.coroutineContext.cancelChildren()
         }

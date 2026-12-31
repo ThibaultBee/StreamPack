@@ -39,6 +39,7 @@ import io.github.thibaultbee.streampack.core.pipelines.outputs.releaseBlocking
 import io.github.thibaultbee.streampack.core.utils.ExecutorRecordingDispatcherProvider
 import io.github.thibaultbee.streampack.core.utils.FakeRawFrame
 import io.github.thibaultbee.streampack.core.utils.InternalStreamPackApi
+import io.github.thibaultbee.streampack.core.utils.waitUntil
 import junit.framework.TestCase.assertTrue
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
@@ -231,6 +232,7 @@ class EncodingPipelineOutputTest {
         assertNull(video.surface)
 
         output.setVideoCodecConfig(VideoCodecConfig())
+        waitUntil { video.surface != null }
         val firstSurface = video.surface
         assertNotNull(firstSurface)
         assertFalse(video.isSurfaceEnabled)
@@ -240,6 +242,7 @@ class EncodingPipelineOutputTest {
         output.stopStream()
 
         // The encoder is reset after a stop: a new surface is registered, disabled.
+        waitUntil { (video.surface != null) && (video.surface != firstSurface) }
         val secondSurface = video.surface
         assertNotNull(secondSurface)
         assertNotEquals(firstSurface, secondSurface)
@@ -252,6 +255,7 @@ class EncodingPipelineOutputTest {
         output.setVideoCodecConfig(VideoCodecConfig())
         output.startStream(descriptor)
         output.stopStream()
+        waitUntil { connection.events.count { it == "video.addSurface" } == 2 }
 
         assertEquals(
             listOf(
@@ -390,6 +394,7 @@ class EncodingPipelineOutputTest {
         assertNull(video.surface)
 
         output.setVideoCodecConfig(VideoCodecConfig())
+        waitUntil { video.surface != null }
         val firstSurface = video.surface
         assertNotNull(firstSurface)
 
@@ -399,6 +404,7 @@ class EncodingPipelineOutputTest {
         assertEquals(firstSurface, secondSurface)
 
         output.setVideoCodecConfig(VideoCodecConfig(fps = 24))
+        waitUntil { (video.surface != null) && (video.surface != firstSurface) }
         val thirdSurface = video.surface
         assertNotNull(thirdSurface)
         assertNotEquals(firstSurface, thirdSurface)

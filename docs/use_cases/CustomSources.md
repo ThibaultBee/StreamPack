@@ -99,3 +99,8 @@ source if it is
 possible. `IVideoFrameSourceInternal` is not usable in a streamer.
 If the video source is previewable, it must implements [`IPreviewableSource`](https://thibaultbee.github.io/StreamPack/api/streampack-core/io.github.thibaultbee.streampack.core.elements.sources.video/-i-previewable-source/index.html). You can use the
 [`AbstractPreviewableSource`](https://thibaultbee.github.io/StreamPack/api/streampack-core/io.github.thibaultbee.streampack.core.elements.sources.video/-abstract-previewable-source/index.html) class to simplify the work.
+
+If the orientation, the mirroring or the size of the source can change while it streams, implement
+`IReplaceableSurfaceSourceInternal`. On a change, call `replaceOutput` on the given
+`ISurfaceOutputReplacer` with the new `ISourceInfoProvider`, and move the source to the new surface
+in `switchOutput`. Each frame is then drawn with the info it has been produced with.

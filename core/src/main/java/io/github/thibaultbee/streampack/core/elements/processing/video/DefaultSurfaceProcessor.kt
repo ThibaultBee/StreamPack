@@ -93,8 +93,6 @@ private class DefaultSurfaceProcessor(
 
     private val surfaceOutputs: MutableList<ISurfaceOutput> = mutableListOf()
     private val surfaceInputs: MutableList<SurfaceInput> = mutableListOf()
-    private val surfaceInputsToTimeConverterMap: MutableMap<SurfaceTexture, VideoTimebaseConverter> =
-        hashMapOf()
 
     private val pendingSnapshots = mutableListOf<PendingSnapshot>()
 
@@ -163,8 +161,12 @@ private class DefaultSurfaceProcessor(
         }
     }
 
-    override suspend fun createInputSurface(surfaceSize: Size, timebase: Timebase): Surface {
+    override suspend fun createInputSurface(
+        inputInfo: SurfaceInputInfo,
+        timebase: Timebase
+    ): Surface {
         return runOnGl {
+            val surfaceSize = inputInfo.surfaceSize
             val surfaceTexture = SurfaceTexture(renderer.textureName)
             surfaceTexture.setDefaultBufferSize(surfaceSize.width, surfaceSize.height)
             surfaceTexture.setOnFrameAvailableListener(this, glHandler)
@@ -172,11 +174,12 @@ private class DefaultSurfaceProcessor(
                 renderer.setInputFormat(GLUtils.InputFormat.YUV)
             }
 
-            surfaceInputsToTimeConverterMap[surfaceTexture] = VideoTimebaseConverter(
-                timebase,
-                TimeUtils.systemTimeProvider
+            val surfaceInput = SurfaceInput(
+                Surface(surfaceTexture),
+                surfaceTexture,
+                inputInfo,
+                VideoTimebaseConverter(timebase, TimeUtils.systemTimeProvider)
             )
-            val surfaceInput = SurfaceInput(Surface(surfaceTexture), surfaceTexture)
             surfaceInputs.add(surfaceInput)
             surfaceInput.surface
         }
@@ -203,7 +206,6 @@ private class DefaultSurfaceProcessor(
                 surfaceTexture.release()
                 surface.release()
 
-                surfaceInputsToTimeConverterMap.remove(surfaceTexture)
                 surfaceInputs.remove(surfaceInput)
 
                 checkReadyToRelease()
@@ -217,11 +219,8 @@ private class DefaultSurfaceProcessor(
         runOnGlIfNotReleased {
             val surfaceInput = surfaceInputs.find { it.surface == surface }
             if (surfaceInput != null) {
-                surfaceInputsToTimeConverterMap[surfaceInput.surfaceTexture] =
-                    VideoTimebaseConverter(
-                        timebase,
-                        TimeUtils.systemTimeProvider
-                    )
+                surfaceInput.timeConverter =
+                    VideoTimebaseConverter(timebase, TimeUtils.systemTimeProvider)
             } else {
                 Logger.w(TAG, "Surface not found")
             }
@@ -366,24 +365,27 @@ private class DefaultSurfaceProcessor(
         if (isReleaseRequested.get() || !isRendererInitialized) {
             return
         }
-        val timeConverter = surfaceInputsToTimeConverterMap[surfaceTexture] ?: return
+        // The input, and so the source, that produced this frame
+        val surfaceInput =
+            surfaceInputs.firstOrNull { it.surfaceTexture === surfaceTexture } ?: return
 
         surfaceTexture.updateTexImage()
         surfaceTexture.getTransformMatrix(textureMatrix)
+        val timestampNs = surfaceInput.timeConverter.convertToUptimeNs(surfaceTexture.timestamp)
 
-        surfaceOutputs.filterIsInstance<SurfaceOutput>().forEach {
+        // Called for each frame: avoid allocations
+        for (surfaceOutput in surfaceOutputs) {
+            if ((surfaceOutput !is SurfaceOutput) || !surfaceOutput.isEnabled) {
+                continue
+            }
             try {
-                it.updateTransformMatrix(surfaceOutputMatrix, textureMatrix)
-                if (it.isEnabled) {
-                    renderer.render(
-                        timeConverter.convertToUptimeNs(
-                            surfaceTexture.timestamp
-                        ),
-                        surfaceOutputMatrix,
-                        it.targetSurface,
-                        isMuted
-                    )
-                }
+                surfaceOutput.updateTransformMatrix(surfaceOutputMatrix, textureMatrix, surfaceInput.inputInfo)
+                renderer.render(
+                    timestampNs,
+                    surfaceOutputMatrix,
+                    surfaceOutput.targetSurface,
+                    isMuted
+                )
             } catch (t: Throwable) {
                 Logger.e(TAG, "Error while rendering frame", t)
             }
@@ -397,6 +399,13 @@ private class DefaultSurfaceProcessor(
                         ?: throw IllegalStateException(
                             "No output surface available for snapshot"
                         )
+
+                // The snapshot has the size of this output: it needs its transform too
+                bitmapSurface.updateTransformMatrix(
+                    surfaceOutputMatrix,
+                    textureMatrix,
+                    surfaceInput.inputInfo
+                )
 
                 // Execute all pending snapshots.
                 takeSnapshot(bitmapSurface.targetResolution, surfaceOutputMatrix.clone())
@@ -421,17 +430,17 @@ private class DefaultSurfaceProcessor(
 
         // Write to Bitmap, once for each snapshot request.
         try {
-            for (pendingSnapshot in pendingSnapshots) {
+            for ((rotationDegrees, deferred) in pendingSnapshots) {
                 try {
                     // Take a snapshot of the current frame.
                     val bitmap =
-                        getBitmap(snapshotSize, snapshotTransform, pendingSnapshot.rotationDegrees)
+                        getBitmap(snapshotSize, snapshotTransform, rotationDegrees)
 
                     // Complete the snapshot request.
-                    pendingSnapshot.deferred.complete(bitmap)
+                    deferred.complete(bitmap)
                 } catch (t: Throwable) {
                     // Propagate error back to the app if failed to take snapshot.
-                    pendingSnapshot.deferred.completeExceptionally(t)
+                    deferred.completeExceptionally(t)
                 }
             }
         } finally {
@@ -441,8 +450,8 @@ private class DefaultSurfaceProcessor(
 
     // Executed on GL thread
     private fun failAllPendingSnapshots(throwable: Throwable) {
-        for (pendingSnapshot in pendingSnapshots) {
-            pendingSnapshot.deferred.completeExceptionally(throwable)
+        for ((_, deferred) in pendingSnapshots) {
+            deferred.completeExceptionally(throwable)
         }
         pendingSnapshots.clear()
     }
@@ -471,7 +480,16 @@ private class DefaultSurfaceProcessor(
         private const val TAG = "SurfaceProcessor"
     }
 
-    private data class SurfaceInput(val surface: Surface, val surfaceTexture: SurfaceTexture)
+    /**
+     * @param inputInfo the info of the source that draws into [surface]
+     * @param timeConverter converts the timestamps of the source. Only accessed from the GL thread.
+     */
+    private class SurfaceInput(
+        val surface: Surface,
+        val surfaceTexture: SurfaceTexture,
+        val inputInfo: SurfaceInputInfo,
+        var timeConverter: VideoTimebaseConverter
+    )
 
     private data class PendingSnapshot(
         @IntRange(from = 0, to = 359)

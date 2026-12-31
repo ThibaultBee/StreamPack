@@ -3,8 +3,9 @@ package io.github.thibaultbee.streampack.core.elements.sources
 import android.content.Context
 import android.view.Surface
 import io.github.thibaultbee.streampack.core.elements.sources.video.DefaultSourceInfoProvider
+import io.github.thibaultbee.streampack.core.elements.sources.video.IReplaceableSurfaceSourceInternal
 import io.github.thibaultbee.streampack.core.elements.sources.video.ISourceInfoProvider
-import io.github.thibaultbee.streampack.core.elements.sources.video.ISurfaceSourceInternal
+import io.github.thibaultbee.streampack.core.elements.sources.video.ISurfaceOutputReplacer
 import io.github.thibaultbee.streampack.core.elements.sources.video.IVideoFrameSourceInternal
 import io.github.thibaultbee.streampack.core.elements.sources.video.IVideoSource
 import io.github.thibaultbee.streampack.core.elements.sources.video.IVideoSourceInternal
@@ -19,8 +20,24 @@ import java.nio.ByteBuffer
 @OptIn(InternalStreamPackApi::class)
 class StubVideoSurfaceSource(override val timebase: Timebase = Timebase.REALTIME) :
     StubVideoSource(),
-    ISurfaceSourceInternal {
+    IReplaceableSurfaceSourceInternal {
     private var outputSurface: Surface? = null
+    override var outputReplacer: ISurfaceOutputReplacer? = null
+
+    /**
+     * Simulates a change of the source (screen rotation…).
+     */
+    suspend fun changeInfoProvider(
+        newInfoProvider: ISourceInfoProvider,
+        onSwitch: suspend () -> Unit = {}
+    ) {
+        requireNotNull(outputReplacer).replaceOutput(newInfoProvider) { newSurface ->
+            onSwitch()
+            outputSurface = newSurface
+            infoProvider = newInfoProvider
+        }
+    }
+
     override suspend fun getOutput() = outputSurface
 
     override suspend fun setOutput(surface: Surface) {
@@ -67,8 +84,8 @@ class StubVideoFrameSource : StubVideoSource(), IVideoFrameSourceInternal {
 
 @OptIn(InternalStreamPackApi::class)
 abstract class StubVideoSource : IVideoSourceInternal {
-    override val infoProviderFlow: StateFlow<ISourceInfoProvider> =
-        MutableStateFlow(DefaultSourceInfoProvider())
+    override var infoProvider: ISourceInfoProvider = DefaultSourceInfoProvider()
+        protected set
 
     final override val stateFlow: StateFlow<SourceState>
         field = MutableStateFlow<SourceState>(SourceState.Idle)

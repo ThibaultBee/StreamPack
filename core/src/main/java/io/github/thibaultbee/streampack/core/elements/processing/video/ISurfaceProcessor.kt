@@ -16,7 +16,6 @@
 package io.github.thibaultbee.streampack.core.elements.processing.video
 
 import android.content.Context
-import android.util.Size
 import android.view.Surface
 import io.github.thibaultbee.streampack.core.elements.interfaces.SuspendReleasable
 import io.github.thibaultbee.streampack.core.elements.processing.video.outputs.ISurfaceOutput
@@ -65,8 +64,20 @@ interface ISurfaceProcessor {
  */
 @SubclassOptInRequired(InternalStreamPackApi::class)
 interface ISurfaceProcessorInternal : ISurfaceProcessor, SuspendReleasable {
-    suspend fun createInputSurface(surfaceSize: Size, timebase: Timebase): Surface
+    /**
+     * Creates a surface for a source to draw into.
+     *
+     * @param inputInfo describes the frames of the source. Every frame received on the returned
+     * surface must be drawn with it.
+     * @param timebase the timebase of the frame timestamps
+     */
+    suspend fun createInputSurface(inputInfo: SurfaceInputInfo, timebase: Timebase): Surface
 
+    /**
+     * Removes an input surface.
+     *
+     * The frames already queued in [surface] must be processed before it is removed.
+     */
     suspend fun removeInputSurface(surface: Surface)
 
     suspend fun setTimebase(surface: Surface, timebase: Timebase)

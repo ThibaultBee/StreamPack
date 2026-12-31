@@ -23,25 +23,23 @@ import android.util.Size
 import android.view.Surface
 import io.github.thibaultbee.streampack.core.elements.sources.SourceState
 import io.github.thibaultbee.streampack.core.elements.sources.setStopped
-import io.github.thibaultbee.streampack.core.elements.sources.video.DefaultSourceInfoProvider
-import io.github.thibaultbee.streampack.core.elements.sources.video.ISourceInfoProvider
-import io.github.thibaultbee.streampack.core.elements.sources.video.ISurfaceSourceInternal
+import io.github.thibaultbee.streampack.core.elements.sources.video.IReplaceableSurfaceSourceInternal
+import io.github.thibaultbee.streampack.core.elements.sources.video.ISurfaceOutputReplacer
 import io.github.thibaultbee.streampack.core.elements.sources.video.IVideoSourceInternal
 import io.github.thibaultbee.streampack.core.elements.sources.video.VideoSourceConfig
 import io.github.thibaultbee.streampack.core.elements.utils.RotationValue
 import io.github.thibaultbee.streampack.core.elements.utils.extensions.densityDpi
-import io.github.thibaultbee.streampack.core.elements.utils.extensions.isRotationPortrait
-import io.github.thibaultbee.streampack.core.elements.utils.extensions.landscapize
-import io.github.thibaultbee.streampack.core.elements.utils.extensions.portraitize
-import io.github.thibaultbee.streampack.core.elements.utils.extensions.screenRect
-import io.github.thibaultbee.streampack.core.elements.utils.extensions.size
 import io.github.thibaultbee.streampack.core.elements.utils.time.Timebase
 import io.github.thibaultbee.streampack.core.logger.Logger
 import io.github.thibaultbee.streampack.core.pipelines.utils.HandlerThreadExecutor
 import io.github.thibaultbee.streampack.core.utils.InternalStreamPackApi
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.android.asCoroutineDispatcher
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 
 /**
  * The [MediaProjectionVideoSource] class is an implementation of [IVideoSourceInternal] that
@@ -56,21 +54,33 @@ internal class MediaProjectionVideoSource(
     private val context: Context,
     override val mediaProjection: MediaProjection,
     private val handlerThreadExecutor: HandlerThreadExecutor,
-    @RotationValue private val overrideRotation: Int? = null,
-) : IVideoSourceInternal, ISurfaceSourceInternal, IMediaProjectionSource {
+    @RotationValue overrideRotation: Int? = null,
+) : IVideoSourceInternal, IReplaceableSurfaceSourceInternal, IMediaProjectionSource {
     override val timebase = Timebase.UPTIME
-    override val infoProviderFlow =
-        MutableStateFlow(
-            FullScreenInfoProvider(
-                context,
-                overrideRotation
-            ) as ISourceInfoProvider
-        ).asStateFlow()
+
+    /**
+     * Gives the latest screen info. [infoProvider] follows it, once the output is replaced.
+     */
+    private val screenInfoMonitor = ScreenInfoMonitor(context, overrideRotation)
+
+    /**
+     * The screen info the output surface has been created for. It only changes without an output, or
+     * together with the output: the virtual display always has the size of its surface.
+     */
+    @Volatile
+    override var infoProvider: ScreenInfoProvider = screenInfoMonitor.infoFlow.value
+        private set
 
     override val stateFlow: StateFlow<SourceState>
         field = MutableStateFlow<SourceState>(SourceState.Idle)
 
     private var outputSurface: Surface? = null
+
+    @Volatile
+    override var outputReplacer: ISurfaceOutputReplacer? = null
+
+    private val coroutineScope =
+        CoroutineScope(handlerThreadExecutor.handler.asCoroutineDispatcher())
 
     private val virtualDisplayLock = Any()
     private var virtualDisplay: VirtualDisplay? = null
@@ -92,7 +102,7 @@ internal class MediaProjectionVideoSource(
             super.onStopped()
             Logger.i(TAG, "Virtual display stopped")
 
-            stop(null)
+            stop()
         }
     }
 
@@ -104,15 +114,65 @@ internal class MediaProjectionVideoSource(
             // The projection can't be restarted: a new authorization is needed
             stop(SourceState.Interrupted(SourceState.Reason.REVOKED))
         }
+
+        // Only called on Android 14+
+        override fun onCapturedContentResize(width: Int, height: Int) {
+            super.onCapturedContentResize(width, height)
+            Logger.i(TAG, "Captured content resized to ${width}x$height")
+
+            // The virtual display is not resized here: it must change together with its surface
+            screenInfoMonitor.onCapturedContentResize(Size(width, height))
+        }
     }
 
     init {
         // Registered for the source lifetime: a revocation while idle is reported too.
         // Since Android 14, it must be registered before creating the virtual display.
         mediaProjection.registerCallback(mediaProjectionCallback, handlerThreadExecutor.handler)
+
+        // Followed for the source lifetime: the screen can rotate before the stream starts.
+        coroutineScope.launch {
+            screenInfoMonitor.infoFlow.collect { screenInfo ->
+                try {
+                    followScreen(screenInfo)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (t: Throwable) {
+                    Logger.e(
+                        TAG,
+                        "Failed to follow the screen size for ${screenInfo.screenSize}",
+                        t
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Moves the virtual display to a new output surface if the screen has changed.
+     */
+    private suspend fun followScreen(screenInfo: ScreenInfoProvider) {
+        if (screenInfo == infoProvider) {
+            return
+        }
+        val screenSize = screenInfo.screenSize
+        outputReplacer?.replaceOutput(screenInfo) { newSurface ->
+            Logger.i(TAG, "Screen size changed to $screenSize")
+            synchronized(virtualDisplayLock) {
+                virtualDisplay?.apply {
+                    // Detached while it is resized: no frame of the new size in the previous surface
+                    surface = null
+                    resize(screenSize.width, screenSize.height, context.densityDpi)
+                    surface = newSurface
+                }
+                outputSurface = newSurface
+                infoProvider = screenInfo
+            }
+        }
     }
 
     override suspend fun getOutput() = outputSurface
+
     override suspend fun setOutput(surface: Surface) {
         outputSurface = surface
     }
@@ -122,12 +182,18 @@ internal class MediaProjectionVideoSource(
         outputSurface = null
     }
 
-    override suspend fun configure(config: VideoSourceConfig) = Unit
+    override suspend fun configure(config: VideoSourceConfig) {
+        // Without an output, followScreen can't update the info: take the latest one for the output
+        // about to be created. With an output, the info only changes together with it.
+        if (outputSurface == null) {
+            infoProvider = screenInfoMonitor.infoFlow.value
+        }
+    }
 
     override suspend fun startStream() {
         stateFlow.value = SourceState.Starting
         try {
-            startStreamImpl()
+            createVirtualDisplay()
         } catch (t: Throwable) {
             stateFlow.compareAndSet(SourceState.Starting, SourceState.Idle)
             throw t
@@ -135,8 +201,8 @@ internal class MediaProjectionVideoSource(
         stateFlow.compareAndSet(SourceState.Starting, SourceState.Streaming)
     }
 
-    private fun startStreamImpl() {
-        val screenSize = getMediaProjectionSurfaceSize()
+    private fun createVirtualDisplay() {
+        val screenSize = infoProvider.screenSize
 
         synchronized(virtualDisplayLock) {
             virtualDisplay = mediaProjection.createVirtualDisplay(
@@ -153,13 +219,13 @@ internal class MediaProjectionVideoSource(
     }
 
     override suspend fun stopStream() {
-        stop(null)
+        stop()
     }
 
     /**
      * @param interruptedState the state to set, or null for a normal stop
      */
-    private fun stop(interruptedState: SourceState?) {
+    private fun stop(interruptedState: SourceState? = null) {
         synchronized(virtualDisplayLock) {
             virtualDisplay?.release()
             virtualDisplay = null
@@ -173,36 +239,15 @@ internal class MediaProjectionVideoSource(
     }
 
     override suspend fun release() {
-        stop(null)
+        coroutineScope.cancel()
+        screenInfoMonitor.release()
+        stop()
         try {
             mediaProjection.unregisterCallback(mediaProjectionCallback)
         } catch (t: Throwable) {
             Logger.w(TAG, "Failed to unregister media projection callback: $t")
         }
         handlerThreadExecutor.quit()
-    }
-
-    private fun getMediaProjectionSurfaceSize(): Size {
-        val screenSize = context.screenRect.size
-        return if (overrideRotation != null) {
-            if (context.isRotationPortrait(overrideRotation)) {
-                screenSize.portraitize
-            } else {
-                screenSize.landscapize
-            }
-        } else {
-            screenSize
-        }
-    }
-
-    private inner class FullScreenInfoProvider(
-        private val context: Context,
-        @RotationValue private val overrideRotation: Int? = null,
-    ) :
-        DefaultSourceInfoProvider() {
-        override fun getSurfaceSize(targetResolution: Size): Size {
-            return getMediaProjectionSurfaceSize()
-        }
     }
 
     companion object {

@@ -26,6 +26,7 @@ import io.github.thibaultbee.streampack.core.elements.sources.StubAudioSource
 import io.github.thibaultbee.streampack.core.elements.sources.StubVideoSurfaceSource
 import io.github.thibaultbee.streampack.core.elements.sources.audio.IAudioSource
 import io.github.thibaultbee.streampack.core.elements.sources.audio.IAudioSourceInternal
+import io.github.thibaultbee.streampack.core.elements.sources.video.DefaultSourceInfoProvider
 import io.github.thibaultbee.streampack.core.elements.sources.video.IVideoSource
 import io.github.thibaultbee.streampack.core.elements.sources.video.IVideoSourceInternal
 import io.github.thibaultbee.streampack.core.elements.utils.extensions.sourceConfig
@@ -41,6 +42,8 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -277,6 +280,55 @@ class StreamerPipelineTest {
             fail("StreamerPipeline should not accept incompatible video config")
         } catch (_: Throwable) {
         }
+    }
+
+    // Test on source output
+    @Test
+    fun testReplaceSourceOutputWhileStreaming() = runTest {
+        streamerPipeline = buildStreamerPipeline(
+            context,
+            audioSource = null,
+            StubVideoSurfaceSource.Factory()
+        )
+        val output = streamerPipeline.createStubVideoConfigurableOutput()
+        output.setVideoCodecConfig(VideoCodecConfig())
+        val videoSource = streamerPipeline.videoInput.sourceFlow.value as StubVideoSurfaceSource
+
+        streamerPipeline.startStream()
+        val previousSurface = requireNotNull(videoSource.getOutput())
+        videoSource.changeInfoProvider(DefaultSourceInfoProvider(isMirror = true))
+
+        val newSurface = requireNotNull(videoSource.getOutput())
+        assertNotSame(previousSurface, newSurface)
+        assertTrue(newSurface.isValid)
+        assertFalse(previousSurface.isValid)
+        assertTrue(streamerPipeline.videoInput.isStreamingFlow.value)
+    }
+
+    @Test
+    fun testFailedSourceOutputReplacementKeepsThePreviousOutput() = runTest {
+        streamerPipeline = buildStreamerPipeline(
+            context,
+            audioSource = null,
+            StubVideoSurfaceSource.Factory()
+        )
+        val output = streamerPipeline.createStubVideoConfigurableOutput()
+        output.setVideoCodecConfig(VideoCodecConfig())
+        val videoSource = streamerPipeline.videoInput.sourceFlow.value as StubVideoSurfaceSource
+        val previousSurface = requireNotNull(videoSource.getOutput())
+
+        var hasFailed = false
+        try {
+            videoSource.changeInfoProvider(DefaultSourceInfoProvider(isMirror = true)) {
+                throw IllegalStateException("Can't switch")
+            }
+        } catch (_: IllegalStateException) {
+            hasFailed = true
+        }
+
+        assertTrue(hasFailed)
+        assertSame(previousSurface, videoSource.getOutput())
+        assertTrue(previousSurface.isValid)
     }
 
     // Test on start/stop stream

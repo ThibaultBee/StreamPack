@@ -91,7 +91,7 @@ internal class CameraSource(
         }
 
 
-    override val infoProviderFlow = MutableStateFlow(CameraInfoProvider(manager, cameraId))
+    override val infoProvider = CameraInfoProvider(manager, cameraId)
 
     // States
     override val stateFlow: StateFlow<SourceState>

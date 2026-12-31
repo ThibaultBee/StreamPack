@@ -30,7 +30,6 @@ import io.github.thibaultbee.streampack.core.elements.utils.time.Timebase
 import io.github.thibaultbee.streampack.core.utils.InternalStreamPackApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
@@ -45,8 +44,7 @@ internal class BitmapSource(override val bitmap: Bitmap) : AbstractPreviewableSo
     ISurfaceSourceInternal,
     IBitmapSource {
     override val timebase = Timebase.UPTIME
-    override val infoProviderFlow =
-        MutableStateFlow(SourceInfoProvider() as ISourceInfoProvider).asStateFlow()
+    override val infoProvider: ISourceInfoProvider = SourceInfoProvider()
 
     private var videoSourceConfig: VideoSourceConfig? = null
 

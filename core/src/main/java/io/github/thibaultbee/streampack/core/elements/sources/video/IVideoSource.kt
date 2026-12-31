@@ -67,10 +67,13 @@ interface IVideoSource {
 interface IVideoSourceInternal : IVideoSource,
     SuspendStreamable, SuspendConfigurable<VideoSourceConfig>, SuspendReleasable {
     /**
-     * Orientation provider of the capture source.
+     * The current info (orientation, mirroring, size) of the capture source.
      * It is used to orientate the frame according to the source orientation.
+     *
+     * It is read each time an output is set. To change it while streaming, see
+     * [IReplaceableSurfaceSourceInternal].
      */
-    val infoProviderFlow: StateFlow<ISourceInfoProvider>
+    val infoProvider: ISourceInfoProvider
 
     /**
      * Flow of the source state.

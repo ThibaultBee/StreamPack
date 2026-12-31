@@ -55,3 +55,45 @@ interface ISurfaceSourceInternal {
      */
     suspend fun resetOutput()
 }
+
+/**
+ * A surface source whose orientation, mirroring or frame size can change while it streams. For
+ * example, a screen that rotates.
+ */
+@SubclassOptInRequired(InternalStreamPackApi::class)
+interface IReplaceableSurfaceSourceInternal : ISurfaceSourceInternal {
+    /**
+     * To call when the source changes.
+     *
+     * It is set by the [ISurfaceSourceInternal] user, before the first [setOutput].
+     */
+    var outputReplacer: ISurfaceOutputReplacer?
+}
+
+/**
+ * Replaces the output surface of a source that changes while it streams.
+ */
+fun interface ISurfaceOutputReplacer {
+    /**
+     * Replaces the output surface by a new one, created for [infoProvider].
+     *
+     * The frames of the previous surface keep the previous info, and the frames of the new surface
+     * are drawn with the new one: no frame is drawn with the wrong size or orientation.
+     *
+     * It waits for the operations in progress on the source (start, stop, configure, release…). So
+     * the source must not call it from its own functions, nor with a lock that they need.
+     *
+     * It is ignored, without calling [switchOutput], if the source is not used anymore or if it has
+     * no output.
+     *
+     * @param infoProvider the new info. Its values must not change afterwards.
+     * @param switchOutput moves the source to the new surface. Once it returns, the source must not
+     * draw into the previous surface, [ISurfaceSourceInternal.getOutput] must return the new
+     * surface and [IVideoSourceInternal.infoProvider] the new info. If it throws, the source must
+     * still use the previous surface.
+     */
+    suspend fun replaceOutput(
+        infoProvider: ISourceInfoProvider,
+        switchOutput: suspend (newSurface: Surface) -> Unit
+    )
+}
