@@ -18,10 +18,9 @@ package io.github.thibaultbee.streampack.core.elements.sources.audio.audiorecord
 import android.Manifest
 import android.content.Context
 import android.media.AudioRecord
-import android.media.AudioTimestamp
 import android.media.audiofx.AudioEffect
-import android.os.Build
 import androidx.annotation.RequiresPermission
+import io.github.thibaultbee.streampack.core.elements.encoders.AudioCodecConfig
 import io.github.thibaultbee.streampack.core.elements.sources.audio.AudioSourceConfig
 import io.github.thibaultbee.streampack.core.elements.sources.audio.IAudioSource
 import io.github.thibaultbee.streampack.core.elements.sources.audio.IAudioSourceInternal
@@ -30,7 +29,6 @@ import io.github.thibaultbee.streampack.core.elements.sources.audio.audiorecord.
 import io.github.thibaultbee.streampack.core.elements.sources.audio.audiorecord.AudioRecordSource.Companion.availableEffect
 import io.github.thibaultbee.streampack.core.elements.sources.audio.audiorecord.AudioRecordSource.Companion.isEffectAvailable
 import io.github.thibaultbee.streampack.core.elements.utils.extensions.type
-import io.github.thibaultbee.streampack.core.elements.utils.time.TimeUtils
 import io.github.thibaultbee.streampack.core.logger.Logger
 import io.github.thibaultbee.streampack.core.utils.InternalStreamPackApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -58,7 +56,7 @@ internal sealed class AudioRecordSource : IAudioSourceInternal, IAudioRecordSour
     protected val _isStreamingFlow = MutableStateFlow(false)
     override val isStreamingFlow = _isStreamingFlow.asStateFlow()
 
-    private val audioTimestamp = AudioTimestamp()
+    private var timestampGenerator: AudioRecordTimestampGenerator? = null
 
     protected abstract fun buildAudioRecord(
         config: AudioSourceConfig,
@@ -80,6 +78,11 @@ internal sealed class AudioRecordSource : IAudioSourceInternal, IAudioRecordSour
         }
 
         _minBufferSize = getMinBufferSize(config)
+        timestampGenerator = AudioRecordTimestampGenerator(
+            config.sampleRate,
+            AudioCodecConfig.getNumOfBytesPerSample(config.byteFormat) *
+                    AudioCodecConfig.getNumberOfChannels(config.channelConfig)
+        )
 
         audioRecord = buildAudioRecord(config, _minBufferSize!!).also {
             val previousEffects = processor?.getAll() ?: emptyList()
@@ -112,6 +115,7 @@ internal sealed class AudioRecordSource : IAudioSourceInternal, IAudioRecordSour
 
         processor?.setEnabled(true)
 
+        timestampGenerator?.reset()
         audioRecord.startRecording()
         _isStreamingFlow.tryEmit(true)
     }
@@ -139,29 +143,6 @@ internal sealed class AudioRecordSource : IAudioSourceInternal, IAudioRecordSour
         audioRecord = null
     }
 
-    private fun getTimestampInUs(audioRecord: AudioRecord): Long {
-        // Get timestamp from AudioRecord
-        // If we can not get timestamp through getTimestamp, we timestamp audio sample.
-        var timestamp: Long = -1
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            if (audioRecord.getTimestamp(
-                    audioTimestamp,
-                    AudioTimestamp.TIMEBASE_MONOTONIC
-                ) == AudioRecord.SUCCESS
-            ) {
-                timestamp = audioTimestamp.nanoTime / 1000 // to us
-            }
-        }
-
-        // Fallback
-        if (timestamp < 0) {
-            timestamp = TimeUtils.currentTime()
-        }
-
-        return timestamp
-    }
-
-
     override fun fillAudioFrame(
         buffer: ByteBuffer
     ): Long {
@@ -174,7 +155,9 @@ internal sealed class AudioRecordSource : IAudioSourceInternal, IAudioRecordSour
         if (length <= 0) {
             throw IllegalArgumentException(audioRecordErrorToString(length))
         }
-        return getTimestampInUs(audioRecord)
+        val timestampGenerator =
+            requireNotNull(timestampGenerator) { "Audio source is not initialized" }
+        return timestampGenerator.generatePresentationTimeNs(audioRecord, length) / 1000 // to us
     }
 
     /**
