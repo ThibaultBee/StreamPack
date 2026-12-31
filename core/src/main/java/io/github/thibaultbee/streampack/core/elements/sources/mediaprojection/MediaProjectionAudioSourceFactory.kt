@@ -50,7 +50,7 @@ internal class MediaProjectionAudioSourceFactory(
     }
 
     override fun isSourceEquals(source: IAudioSourceInternal?): Boolean {
-        return source is MediaProjectionAudioSource
+        return source is MediaProjectionAudioSource && source.mediaProjection == mediaProjection
     }
 
     override fun toString(): String {
