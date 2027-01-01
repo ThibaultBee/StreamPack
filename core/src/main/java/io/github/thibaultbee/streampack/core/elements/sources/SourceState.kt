@@ -106,6 +106,12 @@ sealed interface SourceState {
 }
 
 /**
+ * Whether the source is stopped. A source that is still starting is not.
+ */
+internal val SourceState.isStopped: Boolean
+    get() = !isStreaming && (this != SourceState.Starting)
+
+/**
  * Sets [SourceState.Idle] after a normal stop. An [SourceState.Interrupted] (except silenced or paused) or
  * [SourceState.Error] state is kept, so the reason survives the pipeline stopping the input.
  */

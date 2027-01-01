@@ -28,6 +28,7 @@ import io.github.thibaultbee.streampack.core.elements.sources.audio.AudioSourceC
 import io.github.thibaultbee.streampack.core.elements.sources.audio.IAudioFrameSourceInternal
 import io.github.thibaultbee.streampack.core.elements.sources.audio.IAudioSource
 import io.github.thibaultbee.streampack.core.elements.sources.audio.IAudioSourceInternal
+import io.github.thibaultbee.streampack.core.elements.sources.isStopped
 import io.github.thibaultbee.streampack.core.elements.utils.ConflatedJob
 import io.github.thibaultbee.streampack.core.elements.utils.extensions.close
 import io.github.thibaultbee.streampack.core.elements.utils.pool.ByteBufferPool
@@ -42,10 +43,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -236,7 +236,7 @@ internal class AudioInput(
                 }
 
                 val previousAudioSource = sourceInternalFlow.value
-                val isStreaming = previousAudioSource?.stateFlow?.value?.isStreaming ?: false
+                val isStreaming = isStreamingFlow.value || isCapturingFlow.value
 
                 if (audioSourceFactory.isSourceEquals(previousAudioSource)) {
                     Logger.i(TAG, "Audio source is already set, skipping")
@@ -248,25 +248,7 @@ internal class AudioInput(
 
                 sourceConfig?.let { newAudioSource.configure(it) }
                 if (isStreaming) {
-                    newAudioSource.startStream()
-                }
-
-                isStreamingJob += coroutineScope.launch {
-                    newAudioSource.stateFlow.map { it.isStreaming }.distinctUntilChanged().collect { isStreaming ->
-                        if ((!isStreaming) && (isStreamingFlow.value || isCapturingFlow.value)) {
-                            Logger.i(TAG, "Audio source has been stopped.")
-                            try {
-                                stopStream()
-                            } catch (_: Throwable) {
-                                // Nothing to do, input might be already released
-                            }
-                            try {
-                                stopCapture()
-                            } catch (_: Throwable) {
-                                // Nothing to do, input might be already released
-                            }
-                        }
-                    }
+                    startSource(newAudioSource)
                 }
 
                 port.setInput(newAudioSource)
@@ -285,6 +267,35 @@ internal class AudioInput(
         }
     }
 
+    /**
+     * Starts [audioSource], and stops the input when it stops by itself.
+     *
+     * A new collector is launched at each start because it always gets the current state first. A
+     * collector that is kept between two starts may miss a source that stops right after its start:
+     * a [StateFlow] skips the intermediate states.
+     *
+     * To call with [sourceMutex]: the collector waits for it before checking the input.
+     */
+    private suspend fun startSource(audioSource: IAudioSourceInternal) {
+        audioSource.startStream()
+        isStreamingJob += coroutineScope.launch {
+            audioSource.stateFlow.filter { it.isStopped }.collect {
+                sourceMutex.withLock {
+                    // The input may have been stopped, or the source replaced, meanwhile
+                    if (!isReleaseRequested.get()
+                        && (isStreamingFlow.value || isCapturingFlow.value)
+                        && (sourceInternalFlow.value === audioSource)
+                        && audioSource.stateFlow.value.isStopped
+                    ) {
+                        Logger.i(TAG, "Audio source has been stopped.")
+                        isStreamingFlow.emit(false)
+                        isCapturingFlow.emit(false)
+                        stopUnsafe("startSource")
+                    }
+                }
+            }
+        }
+    }
 
     internal suspend fun setSourceConfig(newAudioSourceConfig: AudioSourceConfig) {
         if (isReleaseRequested.get()) {
@@ -381,7 +392,7 @@ internal class AudioInput(
         if (!withConfig) {
             Logger.w(TAG, "Audio source configuration is not set yet")
         }
-        source.startStream()
+        startSource(source)
         try {
             port.startStream()
         } catch (t: Throwable) {

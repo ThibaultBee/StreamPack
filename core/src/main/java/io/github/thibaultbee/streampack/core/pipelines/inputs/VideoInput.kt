@@ -29,6 +29,7 @@ import io.github.thibaultbee.streampack.core.elements.processing.video.outputs.S
 import io.github.thibaultbee.streampack.core.elements.sources.SourceState
 import io.github.thibaultbee.streampack.core.elements.sources.camera.CameraSource
 import io.github.thibaultbee.streampack.core.elements.sources.camera.CameraSourceFactory
+import io.github.thibaultbee.streampack.core.elements.sources.isStopped
 import io.github.thibaultbee.streampack.core.elements.sources.video.IPreviewableSource
 import io.github.thibaultbee.streampack.core.elements.sources.video.IReplaceableSurfaceSourceInternal
 import io.github.thibaultbee.streampack.core.elements.sources.video.IResizableSurfaceSourceInternal
@@ -52,10 +53,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -228,7 +228,7 @@ internal class VideoInput(
                     throw IllegalStateException("Input is released")
                 }
                 val previousVideoSource = sourceInternalFlow.value
-                val isStreaming = previousVideoSource?.stateFlow?.value?.isStreaming ?: false
+                val isStreaming = isStreamingFlow.value
 
                 if (videoSourceFactory.isSourceEquals(previousVideoSource)) {
                     Logger.i(TAG, "Video source is already set, skipping")
@@ -286,7 +286,7 @@ internal class VideoInput(
                 if (isStreaming) {
                     Logger.e(TAG, "Starting new video source streaming")
                     try {
-                        previousVideoSource.stopStream()
+                        previousVideoSource?.stopStream()
                     } catch (t: Throwable) {
                         Logger.w(
                             TAG,
@@ -295,7 +295,7 @@ internal class VideoInput(
                     }
 
                     try {
-                        newVideoSource.startStream()
+                        startSource(newVideoSource)
                     } catch (t: Throwable) {
                         Logger.w(
                             TAG,
@@ -303,20 +303,6 @@ internal class VideoInput(
                         )
                         throw t
                     }
-                }
-
-                isStreamingJob += coroutineScope.launch {
-                    newVideoSource.stateFlow.map { it.isStreaming }.distinctUntilChanged()
-                        .collect { isStreaming ->
-                            if ((!isStreaming) && isStreamingFlow.value) {
-                                Logger.i(TAG, "Video source has been stopped.")
-                                try {
-                                    stopStream()
-                                } catch (_: Throwable) {
-                                    // Nothing to do, input might be already released
-                                }
-                            }
-                        }
                 }
 
                 // Gets and resets output surface from previous video source.
@@ -356,6 +342,32 @@ internal class VideoInput(
         }
     }
 
+    /**
+     * Starts [videoSource], and stops the input when it stops by itself.
+     *
+     * A new collector is launched at each start because it always gets the current state first. A
+     * collector that is kept between two starts may miss a source that stops right after its start:
+     * a [StateFlow] skips the intermediate states.
+     *
+     * To call with [sourceMutex]: the collector waits for it before checking the input.
+     */
+    private suspend fun startSource(videoSource: IVideoSourceInternal) {
+        videoSource.startStream()
+        isStreamingJob += coroutineScope.launch {
+            videoSource.stateFlow.filter { it.isStopped }.collect {
+                sourceMutex.withLock {
+                    // The input may have been stopped, or the source replaced, meanwhile
+                    if (!isReleaseRequested.get() && isStreamingFlow.value
+                        && (source === videoSource) && videoSource.stateFlow.value.isStopped
+                    ) {
+                        Logger.i(TAG, "Video source has been stopped.")
+                        isStreamingFlow.emit(false)
+                        stopStreamUnsafe()
+                    }
+                }
+            }
+        }
+    }
 
     /**
      * Sets the configuration the outputs need.
@@ -744,7 +756,7 @@ internal class VideoInput(
         if (!withConfig) {
             Logger.w(TAG, "Video source config is not set")
         }
-        source.startStream()
+        startSource(source)
     }
 
     /**
