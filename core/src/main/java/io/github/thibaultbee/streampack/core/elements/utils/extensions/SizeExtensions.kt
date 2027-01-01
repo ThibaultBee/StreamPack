@@ -52,6 +52,12 @@ val Size.isLandscape: Boolean
     get() = !isPortrait
 
 /**
+ * The number of pixels: width x height.
+ */
+internal val Size.numOfPixels: Long
+    get() = width.toLong() * height
+
+/**
  * Reverses width and height for a [Size].
  *
  * @param size the size to reverse

@@ -61,7 +61,6 @@ internal class AudioConsumers(
         object : InputConsumers.Input<AudioSourceConfig> {
             override val name = "audio"
             override val hasSource get() = input.sourceFlow.value != null
-            override val isStreaming get() = input.isStreamingFlow.value
             override val sourceConfig get() = input.sourceConfigFlow.value
             override fun merge(configs: Collection<AudioSourceConfig>) =
                 SourceConfigUtils.buildAudioSourceConfig(configs.toSet())
@@ -136,8 +135,10 @@ internal class AudioConsumers(
     }
 
     abstract inner class AudioConsumer : IAudioPipelineConsumer {
-        override suspend fun setSourceConfig(config: AudioSourceConfig?) =
+        override suspend fun setSourceConfig(config: AudioSourceConfig) =
             consumers.setSourceConfig(this, config)
+
+        override suspend fun invalidateSourceConfig() = consumers.invalidateSourceConfig(this)
 
         override suspend fun stop() = consumers.stop(this)
 

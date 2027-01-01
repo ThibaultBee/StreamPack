@@ -363,7 +363,7 @@ internal class EncodingPipelineOutput(
             withContext(NonCancellable) {
                 audioCodecConfigFlow.emit(null)
                 try {
-                    connection.audio?.setSourceConfig(null)
+                    connection.audio?.invalidateSourceConfig()
                 } catch (t2: Throwable) {
                     Logger.w(TAG, "Can't remove audio source config: ${t2.message}")
                 }
@@ -429,7 +429,7 @@ internal class EncodingPipelineOutput(
             withContext(NonCancellable) {
                 audioCodecConfigFlow.emit(null)
                 try {
-                    connection.audio?.setSourceConfig(null)
+                    connection.audio?.invalidateSourceConfig()
                 } catch (t: Throwable) {
                     Logger.w(TAG, "Can't remove audio source config: ${t.message}")
                 }
@@ -490,13 +490,14 @@ internal class EncodingPipelineOutput(
     private suspend fun setVideoCodecConfigUnsafe(videoCodecConfig: VideoCodecConfig) {
         require(!isStreaming) { "Can't change video configuration while streaming" }
 
+        // Even if the configuration is the same: the video source may have kept a larger resolution
+        // from a previous stream. Throws if the pipeline rejects the configuration.
+        connection.video?.setSourceConfig(videoCodecConfig.sourceConfig)
+
         if (this.videoCodecConfig == videoCodecConfig) {
-            Logger.i(TAG, "Video configuration is the same, skipping configuration")
+            Logger.i(TAG, "Video configuration is the same, skipping encoder configuration")
             return
         }
-
-        // Throws if the pipeline rejects the configuration
-        connection.video?.setSourceConfig(videoCodecConfig.sourceConfig)
 
         try {
             applyVideoCodecConfig(videoCodecConfig)
@@ -505,7 +506,7 @@ internal class EncodingPipelineOutput(
             withContext(NonCancellable) {
                 videoCodecConfigFlow.emit(null)
                 try {
-                    connection.video?.setSourceConfig(null)
+                    connection.video?.invalidateSourceConfig()
                 } catch (t2: Throwable) {
                     Logger.w(TAG, "Can't remove video source config: ${t2.message}")
                 }
@@ -653,7 +654,7 @@ internal class EncodingPipelineOutput(
             withContext(NonCancellable) {
                 videoCodecConfigFlow.emit(null)
                 try {
-                    connection.video?.setSourceConfig(null)
+                    connection.video?.invalidateSourceConfig()
                 } catch (t: Throwable) {
                     Logger.w(TAG, "Can't remove video source config: ${t.message}")
                 }

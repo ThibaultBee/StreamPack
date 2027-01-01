@@ -104,3 +104,16 @@ If the orientation, the mirroring or the size of the source can change while it 
 `IReplaceableSurfaceSourceInternal`. On a change, call `replaceOutput` on the given
 `ISurfaceOutputReplacer` with the new `ISourceInfoProvider`, and move the source to the new surface
 in `switchOutput`. Each frame is then drawn with the info it has been produced with.
+
+To let the resolution change while the source streams (for example, when a larger output is
+configured during a live), implement `IResizableSurfaceSourceInternal`. `resize` gives the new
+resolution and the surface to stream into: move to it without stopping the source. If it fails, the
+source must go on with the previous surface. A source with its own size doesn't need it.
+
+Without this interface, the larger output is refused with an `IllegalStateException` and the live goes
+on. To add it anyway, set its resolution before the live: the source then uses it from the start and
+doesn't have to change.
+
+```kotlin
+streamer.videoInput.setMaxResolutionHint(Size(1920, 1080))
+```

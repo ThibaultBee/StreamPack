@@ -41,7 +41,7 @@ flowchart BT
 |-----------------------------------------------|------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------|
 | `StreamerPipeline`                            | pipeline         | Owns `VideoConsumers` and `AudioConsumers`. Creates a `PipelineConnection` per output.                                                                |
 | `PipelineConnection` (`IPipelineConnection`)  | output           | Holds the output's `audio` and `video` consumers. Either is `null` for an audio-only or video-only output. `close()` closes video first, then audio.   |
-| `VideoConsumer` (`IVideoPipelineConsumer`)    | output and video | `setSourceConfig`, `start`, `stop`, `addSurface`, `removeSurface`, `setSurfaceEnabled`, `close`. At most one surface.                                 |
+| `VideoConsumer` (`IVideoPipelineConsumer`)    | output and video | `setSourceConfig`, `invalidateSourceConfig`, `start`, `stop`, `addSurface`, `removeSurface`, `setSurfaceEnabled`, `close`. At most one surface.       |
 | `AudioConsumer` (`IAudioPipelineConsumer`)    | output and audio | `SyncAudioConsumer` in push mode (`start(sink)`), `AsyncAudioConsumer` in callback mode (the output pulls the frames).                                |
 | `VideoConsumers`                              | pipeline         | Owns `VideoInput`. Creates the video consumers with `createConsumer()` and keeps each consumer's surface.                                             |
 | `AudioConsumers`                              | pipeline         | Owns `AudioInput`. Creates the audio consumers with `createConsumer()`, keeps the push sinks and delivers each frame to them.                          |
@@ -55,7 +55,10 @@ even though the connection holds them.
 1. **Create**: `createConsumer()` builds it and registers it. In callback mode, it throws if
    another output already consumes audio.
 2. **Configure**: `setSourceConfig(config)` merges `config` with the other consumers'
-   configurations and applies the result to the input. `null` removes it.
+   configurations and applies the result to the input. `invalidateSourceConfig()`
+   removes it. While the input streams, it only changes if an output needs a larger video
+   resolution: the processor scales the frames for the running outputs. It is never lowered during
+   a stream.
 3. **Start**: `start()` marks it as started. The first started consumer starts the input. An audio
    consumer in push mode also adds its sink.
 4. **Stop**: `stop()` marks it as stopped. The last started consumer stops the input.

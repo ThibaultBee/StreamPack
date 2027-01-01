@@ -45,19 +45,6 @@ internal class CaptureRequestWithTargetsBuilder(
     /**
      * Whether the [CaptureRequest.Builder] has a target
      */
-    suspend fun hasTarget(cameraSurface: CameraSurface): Boolean =
-        mutex.withLock { mutableTargets.contains(cameraSurface) }
-
-    /**
-     * Whether the [CaptureRequest.Builder] has a target
-     */
-    suspend fun hasTarget(surface: Surface): Boolean = mutex.withLock {
-        mutableTargets.any { it.surface == surface }
-    }
-
-    /**
-     * Whether the [CaptureRequest.Builder] has a target
-     */
     suspend fun hasTarget(name: String): Boolean = mutex.withLock {
         mutableTargets.any { it.name == name }
     }

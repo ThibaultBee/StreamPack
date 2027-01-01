@@ -64,10 +64,17 @@ open class StubPipelineOutput(
     }
 
     /**
-     * Sets the audio source configuration this output needs, or `null` to remove it.
+     * Sets the audio source configuration this output needs.
      */
-    suspend fun setAudioSourceConfig(config: AudioSourceConfig?) {
+    suspend fun setAudioSourceConfig(config: AudioSourceConfig) {
         requireNotNull(connection.audio).setSourceConfig(config)
+    }
+
+    /**
+     * Removes the audio source configuration of this output.
+     */
+    suspend fun invalidateAudioSourceConfig() {
+        requireNotNull(connection.audio).invalidateSourceConfig()
     }
 
     override suspend fun startStream() {

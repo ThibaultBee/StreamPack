@@ -17,6 +17,7 @@ package io.github.thibaultbee.streampack.core.pipelines.inputs
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.util.Size
 import android.view.Surface
 import androidx.annotation.IntRange
 import io.github.thibaultbee.streampack.core.elements.interfaces.ISnapshotable
@@ -30,6 +31,7 @@ import io.github.thibaultbee.streampack.core.elements.sources.camera.CameraSourc
 import io.github.thibaultbee.streampack.core.elements.sources.camera.CameraSourceFactory
 import io.github.thibaultbee.streampack.core.elements.sources.video.IPreviewableSource
 import io.github.thibaultbee.streampack.core.elements.sources.video.IReplaceableSurfaceSourceInternal
+import io.github.thibaultbee.streampack.core.elements.sources.video.IResizableSurfaceSourceInternal
 import io.github.thibaultbee.streampack.core.elements.sources.video.ISourceInfoProvider
 import io.github.thibaultbee.streampack.core.elements.sources.video.ISurfaceOutputReplacer
 import io.github.thibaultbee.streampack.core.elements.sources.video.ISurfaceSourceInternal
@@ -41,6 +43,7 @@ import io.github.thibaultbee.streampack.core.elements.utils.av.video.DynamicRang
 import io.github.thibaultbee.streampack.core.logger.Logger
 import io.github.thibaultbee.streampack.core.pipelines.IVideoDispatcherProvider
 import io.github.thibaultbee.streampack.core.pipelines.outputs.SurfaceDescriptor
+import io.github.thibaultbee.streampack.core.pipelines.utils.SourceConfigUtils
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
@@ -104,6 +107,33 @@ interface IVideoInput : ISnapshotable {
     suspend fun setSource(videoSourceFactory: IVideoSource.Factory)
 
     /**
+     * The expected maximum resolution of the video source, or null. See [setMaxResolutionHint].
+     */
+    val maxResolutionHintFlow: StateFlow<Size?>
+
+    /**
+     * Sets the expected maximum resolution of the video source.
+     *
+     * By default, the video source runs at the largest resolution of the configured outputs. When a
+     * larger output is configured while another one streams, the resolution of the video source
+     * changes, which freezes the video shortly. To avoid it, set the largest resolution you will
+     * need before the stream: the video source uses it from the start.
+     *
+     * It is not a limit: a larger output still raises the resolution of the video source. The
+     * resolution of the outputs doesn't change. A source with its own size (screen, bitmap) ignores
+     * it. A larger resolution uses more power: only set it if you need it.
+     *
+     * It is kept when the video source or the configuration changes. It can be set at any time, but
+     * while streaming, a larger resolution freezes the video shortly. A smaller one is only used
+     * the next time a configuration or a hint is set after the stream.
+     *
+     * @param resolution the expected maximum resolution, in the same orientation as the resolution
+     * of the video configuration, or null to remove the hint
+     * @throws Throwable if the video source can't change its resolution. The previous hint is kept.
+     */
+    suspend fun setMaxResolutionHint(resolution: Size?)
+
+    /**
      * Whether the video input has a configuration.
      * It is true if the video source has been configured.
      */
@@ -162,7 +192,15 @@ internal class VideoInput(
     // CONFIG
 
     /**
-     * The video source configuration.
+     * The configuration the outputs need, without the hint. Only accessed with [sourceMutex].
+     */
+    private var requestedSourceConfig: VideoSourceConfig? = null
+
+    override val maxResolutionHintFlow: StateFlow<Size?>
+        field = MutableStateFlow<Size?>(null)
+
+    /**
+     * The video source configuration: the one the outputs need, with [maxResolutionHintFlow].
      */
     val sourceConfigFlow: StateFlow<VideoSourceConfig?>
         field = MutableStateFlow<VideoSourceConfig?>(null)
@@ -269,16 +307,17 @@ internal class VideoInput(
                 }
 
                 isStreamingJob += coroutineScope.launch {
-                    newVideoSource.stateFlow.map { it.isStreaming }.distinctUntilChanged().collect { isStreaming ->
-                        if ((!isStreaming) && isStreamingFlow.value) {
-                            Logger.i(TAG, "Video source has been stopped.")
-                            try {
-                                stopStream()
-                            } catch (_: Throwable) {
-                                // Nothing to do, input might be already released
+                    newVideoSource.stateFlow.map { it.isStreaming }.distinctUntilChanged()
+                        .collect { isStreaming ->
+                            if ((!isStreaming) && isStreamingFlow.value) {
+                                Logger.i(TAG, "Video source has been stopped.")
+                                try {
+                                    stopStream()
+                                } catch (_: Throwable) {
+                                    // Nothing to do, input might be already released
+                                }
                             }
                         }
-                    }
                 }
 
                 // Gets and resets output surface from previous video source.
@@ -319,7 +358,28 @@ internal class VideoInput(
     }
 
 
+    /**
+     * Sets the configuration the outputs need.
+     *
+     * While streaming, the source is only changed if the outputs need a larger resolution: see
+     * [resizeStreamingSource]. Otherwise, it stays as it is, to not freeze the running outputs.
+     */
     suspend fun setSourceConfig(newVideoSourceConfig: VideoSourceConfig) {
+        withSourceLock {
+            setSourceConfigUnsafe(newVideoSourceConfig, maxResolutionHintFlow.value)
+            requestedSourceConfig = newVideoSourceConfig
+        }
+    }
+
+    override suspend fun setMaxResolutionHint(resolution: Size?) {
+        withSourceLock {
+            // Without a configuration, the hint is applied with the first one
+            requestedSourceConfig?.let { setSourceConfigUnsafe(it, resolution) }
+            maxResolutionHintFlow.value = resolution
+        }
+    }
+
+    private suspend fun withSourceLock(block: suspend () -> Unit) {
         if (isReleaseRequested.get()) {
             throw IllegalStateException("Input is released")
         }
@@ -329,53 +389,107 @@ internal class VideoInput(
                 if (isReleaseRequested.get()) {
                     throw IllegalStateException("Input is released")
                 }
-                if (sourceConfig == newVideoSourceConfig) {
-                    Logger.i(
-                        TAG,
-                        "Video source configuration is the same, skipping configuration"
-                    )
-                    return@withContext
-                }
-                require(!isStreamingFlow.value) { "Can't change video source configuration while streaming" }
-
-                try {
-                    applySourceConfig(
-                        sourceConfig,
-                        newVideoSourceConfig
-                    )
-                    sourceConfigFlow.emit(newVideoSourceConfig)
-                } catch (t: Throwable) {
-                    sourceConfigFlow.emit(null)
-                    throw t
-                }
+                // A cancellation must not leave the source half configured
+                withContext(NonCancellable) { block() }
             }
         }
     }
 
+    private suspend fun setSourceConfigUnsafe(
+        requestedConfig: VideoSourceConfig,
+        maxResolutionHint: Size?
+    ) {
+        val previousConfig = sourceConfig
+        val newConfig = SourceConfigUtils.applyMaxResolutionHint(requestedConfig, maxResolutionHint)
+        if (previousConfig == newConfig) {
+            Logger.i(TAG, "Video source configuration is the same, skipping configuration")
+            return
+        }
+
+        if (isStreamingFlow.value) {
+            if ((previousConfig != null) && newConfig.fitsIn(previousConfig)) {
+                Logger.i(TAG, "Video source is already large enough, keeping $previousConfig")
+                return
+            }
+            resizeStreamingSource(previousConfig, newConfig)
+            sourceConfigFlow.emit(newConfig)
+            return
+        }
+
+        try {
+            applySourceConfig(previousConfig, newConfig)
+            sourceConfigFlow.emit(newConfig)
+        } catch (t: Throwable) {
+            sourceConfigFlow.emit(null)
+            throw t
+        }
+    }
+
+    /**
+     * Whether a source configured with [config] is large enough for this configuration.
+     */
+    private fun VideoSourceConfig.fitsIn(config: VideoSourceConfig) =
+        (copy(resolution = config.resolution) == config)
+                && (resolution.width <= config.resolution.width)
+                && (resolution.height <= config.resolution.height)
+
+    /**
+     * Applies [videoConfig] to the source while it is not streaming.
+     */
     private suspend fun applySourceConfig(
         previousVideoConfig: VideoSourceConfig?, videoConfig: VideoSourceConfig
     ) {
         val videoSourceInternal = sourceInternalFlow.value
         videoSourceInternal?.configure(videoConfig)
 
-        val outputSurface =
-            if (videoSourceInternal is ISurfaceSourceInternal) videoSourceInternal.getOutput() else null
-        val currentSurfaceProcessor = processor
         if (previousVideoConfig?.dynamicRangeProfile != videoConfig.dynamicRangeProfile) {
             releaseSurfaceProcessor()
             processor = buildSurfaceProcessor(videoConfig)
         } else if (previousVideoConfig.resolution != videoConfig.resolution) {
-            outputSurface?.let {
-                if (videoSourceInternal is ISurfaceSourceInternal) {
+            if (videoSourceInternal is ISurfaceSourceInternal) {
+                videoSourceInternal.getOutput()?.let {
                     videoSourceInternal.resetOutput()
+                    processor.removeInputSurface(it)
+                    addSourceSurface(videoConfig, processor, videoSourceInternal)
                 }
-                currentSurfaceProcessor.removeInputSurface(it)
-                addSourceSurface(
-                    videoConfig,
-                    currentSurfaceProcessor,
-                    videoSourceInternal
-                )
             }
+        }
+    }
+
+    /**
+     * Changes the resolution of the source while it streams. The processor scales the frames to the
+     * size of each output, so the running outputs don't change.
+     *
+     * The fps and the dynamic range can't change: the running encoders are configured for them.
+     *
+     * The video may freeze shortly. If it fails, the stream goes on with the previous resolution.
+     */
+    private suspend fun resizeStreamingSource(
+        previousVideoConfig: VideoSourceConfig?, videoConfig: VideoSourceConfig
+    ) {
+        require(previousVideoConfig?.copy(resolution = videoConfig.resolution) == videoConfig) {
+            "Only the resolution can change while streaming: $previousVideoConfig -> $videoConfig"
+        }
+        val videoSource = source
+        val cantResizeMessage =
+            "The resolution of $videoSource can't change while streaming (${previousVideoConfig.resolution} -> ${videoConfig.resolution}). Call setMaxResolutionHint before the stream."
+        check(videoSource is ISurfaceSourceInternal) { cantResizeMessage }
+
+        val infoProvider = videoSource.infoProvider
+        val inputInfo = buildInputInfo(infoProvider, videoConfig)
+        if (infoProvider.getSurfaceSize(previousVideoConfig.resolution) == inputInfo.surfaceSize) {
+            // The source has its own size (screen, bitmap)
+            return
+        }
+
+        check(videoSource is IResizableSurfaceSourceInternal) { cantResizeMessage }
+        val previousSurface = checkNotNull(videoSource.getOutput()) { "Video source has no output" }
+        Logger.w(
+            TAG,
+            "Changing the video source resolution while streaming (${previousVideoConfig.resolution} -> ${videoConfig.resolution}): the video of the running outputs may freeze shortly. Call setMaxResolutionHint before the stream to avoid it."
+        )
+        replaceSourceSurfaceUnsafe(videoSource, previousSurface, inputInfo) { newSurface ->
+            videoSource.resize(videoConfig.resolution, newSurface)
         }
     }
 
@@ -395,7 +509,13 @@ internal class VideoInput(
                     replaceSourceSurface(videoSource, infoProvider, switchOutput)
                 }
             }
-            videoSource.setOutput(surface)
+            try {
+                videoSource.setOutput(surface)
+            } catch (t: Throwable) {
+                // The processor only quits its thread once all its input surfaces are removed
+                surfaceProcessor.removeInputSurface(surface)
+                throw t
+            }
         } else {
             Logger.w(TAG, "Video source is not a surface source")
         }
@@ -429,19 +549,30 @@ internal class VideoInput(
              * must be left behind if the source is released meanwhile.
              */
             withContext(NonCancellable) {
-                val newSurface = processor.createInputSurface(
+                replaceSourceSurfaceUnsafe(
+                    videoSource,
+                    previousSurface,
                     buildInputInfo(infoProvider, sourceConfig),
-                    videoSource.timebase
+                    switchOutput
                 )
-                try {
-                    switchOutput(newSurface)
-                } catch (t: Throwable) {
-                    processor.removeInputSurface(newSurface)
-                    throw t
-                }
-                processor.removeInputSurface(previousSurface)
             }
         }
+    }
+
+    private suspend fun replaceSourceSurfaceUnsafe(
+        videoSource: ISurfaceSourceInternal,
+        previousSurface: Surface,
+        inputInfo: SurfaceInputInfo,
+        switchOutput: suspend (Surface) -> Unit
+    ) {
+        val newSurface = processor.createInputSurface(inputInfo, videoSource.timebase)
+        try {
+            switchOutput(newSurface)
+        } catch (t: Throwable) {
+            processor.removeInputSurface(newSurface)
+            throw t
+        }
+        processor.removeInputSurface(previousSurface)
     }
 
     private fun buildInputInfo(

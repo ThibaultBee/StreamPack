@@ -15,9 +15,11 @@
  */
 package io.github.thibaultbee.streampack.core.pipelines.utils
 
+import android.util.Size
 import io.github.thibaultbee.streampack.core.elements.sources.audio.AudioSourceConfig
 import io.github.thibaultbee.streampack.core.elements.sources.video.VideoSourceConfig
 import io.github.thibaultbee.streampack.core.elements.utils.extensions.isCompatibleWith
+import io.github.thibaultbee.streampack.core.elements.utils.extensions.numOfPixels
 
 object SourceConfigUtils {
     fun buildAudioSourceConfig(audioSourceConfigs: Set<AudioSourceConfig>): AudioSourceConfig {
@@ -36,5 +38,19 @@ object SourceConfigUtils {
         val dynamicRangeProfiles = videoSourceConfigs.map { it.dynamicRangeProfile }.distinct()
         require(dynamicRangeProfiles.size == 1) { "All video source configs must have the same dynamic range profile but $dynamicRangeProfiles" }
         return VideoSourceConfig(maxResolution, fps.first(), dynamicRangeProfiles.first())
+    }
+
+    /**
+     * Raises the resolution of [config] to [maxResolutionHint] if the hint has more pixels.
+     */
+    fun applyMaxResolutionHint(
+        config: VideoSourceConfig,
+        maxResolutionHint: Size?
+    ): VideoSourceConfig {
+        return if ((maxResolutionHint != null) && (maxResolutionHint.numOfPixels > config.resolution.numOfPixels)) {
+            config.copy(resolution = maxResolutionHint)
+        } else {
+            config
+        }
     }
 }

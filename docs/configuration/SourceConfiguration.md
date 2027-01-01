@@ -70,6 +70,31 @@ streamer.setVideoSource(VideoSources.bitmap(bitmap))
 
 !!! note "The built-in source factories (`CameraSourceFactory`, `MicrophoneSourceFactory`,...) are internal. Use `AudioSources`, `VideoSources` and `AudioVideoSources` instead."
 
+### Video source resolution
+
+The video source runs at the largest resolution of the configured outputs. You can configure a
+larger output while another one streams (for example, start a 1080p recording during a 720p live).
+The running output is not restarted and keeps its own resolution, but the camera has to restart its
+capture session at the larger resolution: the video of the live freezes shortly.
+
+Use `setMaxResolutionHint` to avoid this restart. Before the stream, set the largest resolution you
+will need: the video source uses it from the start, so it doesn't change when you configure the
+larger output.
+
+```kotlin
+streamer.videoInput.setMaxResolutionHint(Size(1920, 1080))
+```
+
+The resolution of the video source is never lowered during a stream, even if you remove or reconfigure
+the larger output: this would freeze the video for nothing. It follows the outputs again
+the next time you set a configuration or the hint after the stream.
+
+It is a hint, not a limit: a larger output still raises the resolution of the video source, and the
+resolution of the outputs doesn't change. The screen and bitmap sources have their own size and
+ignore it. A larger resolution uses more power: only set it if you need it.
+
+!!! note "All video outputs must still have the same fps. A custom source must support a change of resolution: see [Creating Custom Sources](../use_cases/CustomSources.md)."
+
 ### Custom Sources
 
 `setAudioSource` and `setVideoSource` take a source factory ([`IAudioSource.Factory`](https://thibaultbee.github.io/StreamPack/api/streampack-core/io.github.thibaultbee.streampack.core.elements.sources.audio/-i-audio-source/-factory/index.html) or [`IVideoSource.Factory`](https://thibaultbee.github.io/StreamPack/api/streampack-core/io.github.thibaultbee.streampack.core.elements.sources.video/-i-video-source/-factory/index.html)).

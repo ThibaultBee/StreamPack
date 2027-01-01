@@ -111,10 +111,12 @@ internal class CameraController(
     }
 
     /**
-     * Adds an output to the current capture session.
+     * Adds an output to the current capture session, or replaces the one with the same name. If the
+     * replaced one is a target, the new one becomes the target.
      *
-     * If the output is not in the current capture session, the capture session is recreated with
-     * the new output.
+     * If the capture session is running, it is recreated with the new output. If it fails, the
+     * capture session goes back to the previous outputs. If this fails too, it is closed and
+     * [isActiveFlow] turns false.
      */
     @RequiresPermission(Manifest.permission.CAMERA)
     suspend fun addOutput(output: CameraSurface) {
@@ -125,9 +127,29 @@ internal class CameraController(
                     Logger.w(TAG, "Output is already added: $output")
                     return@withContext
                 }
-                outputs[output.name] = output
-                if (isActiveFlow.value) {
+                val previousOutput = outputs.put(output.name, output)
+                if (!isActiveFlow.value) {
+                    return@withContext
+                }
+                try {
                     restartSessionUnsafe()
+                } catch (t: Throwable) {
+                    Logger.w(TAG, "Failed to add output, restoring: ${t.message}")
+                    if (previousOutput != null) {
+                        outputs[output.name] = previousOutput
+                    } else {
+                        outputs.remove(output.name)
+                    }
+                    try {
+                        restartSessionUnsafe()
+                    } catch (restoreError: Throwable) {
+                        t.addSuppressed(restoreError)
+                        // Nothing runs anymore: the next start adds its target again
+                        captureRequestBuilder?.clearTargets()
+                        sessionController?.close()
+                        isActiveFlow.emit(false)
+                    }
+                    throw t
                 }
             }
         }
@@ -239,7 +261,7 @@ internal class CameraController(
         // Re-add targets that are in the new outputs (identified by their name)
         captureRequestBuilder?.let {
             val targets = outputs.values.filter { output ->
-                it.hasTarget(output)
+                it.hasTarget(output.name)
             }
             it.clearTargets()
             if (targets.isNotEmpty()) {

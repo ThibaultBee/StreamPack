@@ -15,6 +15,7 @@
  */
 package io.github.thibaultbee.streampack.core.elements.sources.video
 
+import android.util.Size
 import android.view.Surface
 import io.github.thibaultbee.streampack.core.elements.utils.time.Timebase
 import io.github.thibaultbee.streampack.core.utils.InternalStreamPackApi
@@ -68,6 +69,33 @@ interface IReplaceableSurfaceSourceInternal : ISurfaceSourceInternal {
      * It is set by the [ISurfaceSourceInternal] user, before the first [setOutput].
      */
     var outputReplacer: ISurfaceOutputReplacer?
+}
+
+/**
+ * A surface source whose resolution can change while it streams. For example, when an output with a
+ * larger resolution is configured during a stream.
+ *
+ * Without it, such a change is refused while the source streams. A source with its own size (see
+ * [ISourceInfoProvider.getSurfaceSize]) doesn't need it.
+ */
+@SubclassOptInRequired(InternalStreamPackApi::class)
+interface IResizableSurfaceSourceInternal : ISurfaceSourceInternal {
+    /**
+     * Changes the resolution and moves to [surface], without stopping the stream.
+     *
+     * It is only called while the source streams. Once it returns, [getOutput] must return
+     * [surface] and the source must not draw into the previous surface anymore: it is about to be
+     * released.
+     *
+     * If it throws, [getOutput] must return the previous surface, and the source must still stream
+     * into it. If this is not possible, [IVideoSourceInternal.stateFlow] must not be streaming
+     * anymore: the input then stops.
+     *
+     * @param resolution the new [VideoSourceConfig.resolution]. The rest of the configuration
+     * doesn't change.
+     * @param surface the surface to stream into, created for [resolution]
+     */
+    suspend fun resize(resolution: Size, surface: Surface)
 }
 
 /**

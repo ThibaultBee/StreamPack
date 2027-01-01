@@ -53,8 +53,6 @@ internal class VideoConsumers(
             override val name = "video"
             override val hasSource
                 get() = input.sourceFlow.value != null
-            override val isStreaming
-                get() = input.isStreamingFlow.value
             override val sourceConfig
                 get() = input.sourceConfigFlow.value
 
@@ -101,8 +99,10 @@ internal class VideoConsumers(
         private val registeredSurface: RegisteredSurface?
             get() = surfaces.get()[this]
 
-        override suspend fun setSourceConfig(config: VideoSourceConfig?) =
+        override suspend fun setSourceConfig(config: VideoSourceConfig) =
             consumers.setSourceConfig(this, config)
+
+        override suspend fun invalidateSourceConfig() = consumers.invalidateSourceConfig(this)
 
         override suspend fun start() = consumers.start(this)
 

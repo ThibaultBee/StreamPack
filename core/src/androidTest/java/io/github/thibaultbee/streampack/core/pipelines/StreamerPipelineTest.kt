@@ -18,11 +18,13 @@ package io.github.thibaultbee.streampack.core.pipelines
 import android.content.Context
 import android.media.MediaFormat
 import android.util.Log
+import android.util.Size
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.thibaultbee.streampack.core.elements.encoders.AudioCodecConfig
 import io.github.thibaultbee.streampack.core.elements.encoders.VideoCodecConfig
 import io.github.thibaultbee.streampack.core.elements.sources.SourceState
 import io.github.thibaultbee.streampack.core.elements.sources.StubAudioSource
+import io.github.thibaultbee.streampack.core.elements.sources.StubFixedVideoSurfaceSource
 import io.github.thibaultbee.streampack.core.elements.sources.StubVideoSurfaceSource
 import io.github.thibaultbee.streampack.core.elements.sources.audio.IAudioSource
 import io.github.thibaultbee.streampack.core.elements.sources.audio.IAudioSourceInternal
@@ -282,6 +284,159 @@ class StreamerPipelineTest {
         }
     }
 
+    // Test on video source resolution
+    @Test
+    fun testLargerVideoOutputWhileStreaming() = runTest {
+        streamerPipeline = buildStreamerPipeline(
+            context,
+            audioSource = null,
+            StubVideoSurfaceSource.Factory()
+        )
+        val firstOutput = streamerPipeline.createStubVideoConfigurableOutput()
+        val secondOutput = streamerPipeline.createStubVideoConfigurableOutput()
+        val videoSource = streamerPipeline.videoInput.sourceFlow.value as StubVideoSurfaceSource
+
+        firstOutput.setVideoCodecConfig(VideoCodecConfig(resolution = Size(1280, 720)))
+        firstOutput.startStream()
+        val previousSurface = requireNotNull(videoSource.getOutput())
+
+        secondOutput.setVideoCodecConfig(VideoCodecConfig(resolution = Size(1920, 1080)))
+
+        // The source has moved to a larger surface and nothing has stopped
+        assertEquals(Size(1920, 1080), videoSource.configurationFlow.value?.resolution)
+        val newSurface = requireNotNull(videoSource.getOutput())
+        assertNotSame(previousSurface, newSurface)
+        assertTrue(newSurface.isValid)
+        assertFalse(previousSurface.isValid)
+        assertTrue(videoSource.stateFlow.value.isStreaming)
+        assertTrue(streamerPipeline.videoInput.isStreamingFlow.value)
+        assertTrue(firstOutput.isStreamingFlow.value)
+
+        // Releasing the larger output doesn't resize the source again
+        secondOutput.release()
+        assertSame(newSurface, videoSource.getOutput())
+    }
+
+    @Test
+    fun testFailedResizeKeepsStreaming() = runTest {
+        streamerPipeline = buildStreamerPipeline(
+            context,
+            audioSource = null,
+            StubVideoSurfaceSource.Factory()
+        )
+        val firstOutput = streamerPipeline.createStubVideoConfigurableOutput()
+        val secondOutput = streamerPipeline.createStubVideoConfigurableOutput()
+        val videoSource = streamerPipeline.videoInput.sourceFlow.value as StubVideoSurfaceSource
+        val largeConfig = VideoCodecConfig(resolution = Size(1920, 1080))
+
+        firstOutput.setVideoCodecConfig(VideoCodecConfig(resolution = Size(1280, 720)))
+        firstOutput.startStream()
+        val surface = requireNotNull(videoSource.getOutput())
+
+        videoSource.resizeError = IllegalStateException("Can't resize")
+        try {
+            secondOutput.setVideoCodecConfig(largeConfig)
+            fail("The error of the source should be thrown")
+        } catch (_: IllegalStateException) {
+        }
+        assertSame(surface, videoSource.getOutput())
+        assertTrue(surface.isValid)
+        assertTrue(firstOutput.isStreamingFlow.value)
+
+        // It can be retried
+        secondOutput.setVideoCodecConfig(largeConfig)
+        assertEquals(Size(1920, 1080), videoSource.configurationFlow.value?.resolution)
+    }
+
+    @Test
+    fun testRefuseVideoResizeIfNotSupportedBySource() = runTest {
+        streamerPipeline = buildStreamerPipeline(
+            context,
+            audioSource = null,
+            StubFixedVideoSurfaceSource.Factory()
+        )
+        val firstOutput = streamerPipeline.createStubVideoConfigurableOutput()
+        val secondOutput = streamerPipeline.createStubVideoConfigurableOutput()
+        val videoSource =
+            streamerPipeline.videoInput.sourceFlow.value as StubFixedVideoSurfaceSource
+
+        firstOutput.setVideoCodecConfig(VideoCodecConfig(resolution = Size(1280, 720)))
+        firstOutput.startStream()
+
+        try {
+            secondOutput.setVideoCodecConfig(VideoCodecConfig(resolution = Size(1920, 1080)))
+            fail("The resolution of the source can't change while streaming")
+        } catch (_: IllegalStateException) {
+        }
+        assertEquals(Size(1280, 720), videoSource.configurationFlow.value?.resolution)
+        assertTrue(firstOutput.isStreamingFlow.value)
+
+        // It is possible once stopped
+        firstOutput.stopStream()
+        secondOutput.setVideoCodecConfig(VideoCodecConfig(resolution = Size(1920, 1080)))
+        assertEquals(Size(1920, 1080), videoSource.configurationFlow.value?.resolution)
+    }
+
+    @Test
+    fun testMaxResolutionHint() = runTest {
+        streamerPipeline = buildStreamerPipeline(
+            context,
+            audioSource = null,
+            StubVideoSurfaceSource.Factory()
+        )
+        streamerPipeline.videoInput.setMaxResolutionHint(Size(1920, 1080))
+        val firstOutput = streamerPipeline.createStubVideoConfigurableOutput()
+        val secondOutput = streamerPipeline.createStubVideoConfigurableOutput()
+        val videoSource = streamerPipeline.videoInput.sourceFlow.value as StubVideoSurfaceSource
+
+        firstOutput.setVideoCodecConfig(VideoCodecConfig(resolution = Size(1280, 720)))
+        assertEquals(Size(1920, 1080), videoSource.configurationFlow.value?.resolution)
+        firstOutput.startStream()
+        val surface = videoSource.getOutput()
+
+        // Expected: the source already has the right resolution
+        secondOutput.setVideoCodecConfig(VideoCodecConfig(resolution = Size(1920, 1080)))
+        assertSame(surface, videoSource.getOutput())
+
+        // It is not a limit
+        secondOutput.setVideoCodecConfig(VideoCodecConfig(resolution = Size(3840, 2160)))
+        assertEquals(Size(3840, 2160), videoSource.configurationFlow.value?.resolution)
+        assertTrue(firstOutput.isStreamingFlow.value)
+    }
+
+    @Test
+    fun testVideoResolutionIsNotLoweredWhileStreaming() = runTest {
+        streamerPipeline = buildStreamerPipeline(
+            context,
+            audioSource = null,
+            StubVideoSurfaceSource.Factory()
+        )
+        val firstOutput = streamerPipeline.createStubVideoConfigurableOutput()
+        val secondOutput = streamerPipeline.createStubVideoConfigurableOutput()
+        val videoSource = streamerPipeline.videoInput.sourceFlow.value as StubVideoSurfaceSource
+
+        firstOutput.setVideoCodecConfig(VideoCodecConfig(resolution = Size(1280, 720)))
+        secondOutput.setVideoCodecConfig(VideoCodecConfig(resolution = Size(1920, 1080)))
+        firstOutput.startStream()
+        val surface = videoSource.getOutput()
+
+        // The source stays at 1080p when the idle output needs less
+        secondOutput.setVideoCodecConfig(VideoCodecConfig(resolution = Size(640, 480)))
+        assertSame(surface, videoSource.getOutput())
+        assertEquals(Size(1920, 1080), videoSource.configurationFlow.value?.resolution)
+
+        // So it is already large enough to go back to 1080p
+        secondOutput.setVideoCodecConfig(VideoCodecConfig(resolution = Size(1920, 1080)))
+        assertSame(surface, videoSource.getOutput())
+        assertTrue(firstOutput.isStreamingFlow.value)
+
+        // Once stopped, the source follows the next configuration
+        firstOutput.stopStream()
+        assertEquals(Size(1920, 1080), videoSource.configurationFlow.value?.resolution)
+        secondOutput.setVideoCodecConfig(VideoCodecConfig(resolution = Size(640, 480)))
+        assertEquals(Size(1280, 720), videoSource.configurationFlow.value?.resolution)
+    }
+
     // Test on source output
     @Test
     fun testReplaceSourceOutputWhileStreaming() = runTest {
@@ -394,7 +549,7 @@ class StreamerPipelineTest {
         val streamingOutput = streamerPipeline.createStubOutput(withVideo = false)
         streamingOutput.setAudioSourceConfig(AudioCodecConfig(sampleRate = 44100).sourceConfig)
         streamingOutput.startStream()
-        streamingOutput.setAudioSourceConfig(null) // no constraint anymore, but still streaming
+        streamingOutput.invalidateAudioSourceConfig() // no constraint anymore, but still streaming
 
         val other = streamerPipeline.createStubAudioConfigurableOutput()
         try {

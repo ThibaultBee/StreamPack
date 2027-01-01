@@ -25,8 +25,8 @@ import kotlinx.coroutines.withContext
  * The consumers of one input, and the source configuration each of them needs.
  *
  * - The first consumer to start starts the input; the last one to stop stops it.
- * - The input configuration is the merge of the consumers' configurations. It can't change while
- * the input streams.
+ * - The input configuration is the merge of the consumers' configurations. Whether it can change
+ * while the input streams depends on the input: see [Input.setSourceConfig].
  *
  * A consumer is what an output uses to consume this input. Its state only changes under [mutex], one per input, so
  * the audio and video inputs never wait for each other.
@@ -70,24 +70,29 @@ internal class InputConsumers<C : Any>(
         check(synchronized(registered) { consumer in registered }) { "Connection is closed" }
 
     /**
-     * Sets the source configuration [consumer] needs, or removes it with `null`.
+     * Sets the source configuration [consumer] needs.
      *
      * @throws Throwable if [config] is not compatible with the other consumers' configurations, or
-     * if it would change the configuration of the input while it streams
+     * if the input refuses the merged configuration
      */
-    suspend fun setSourceConfig(consumer: Any, config: C?) = withLock {
-        if (config != null) {
-            checkIsRegistered(consumer)
-            applyConfig(input.merge(configs.filterKeys { it != consumer }.values + config))
-            configs[consumer] = config
+    suspend fun setSourceConfig(consumer: Any, config: C) = withLock {
+        checkIsRegistered(consumer)
+        input.setSourceConfig(input.merge(configs.filterKeys { it != consumer }.values + config))
+        configs[consumer] = config
+    }
+
+    /**
+     * Removes the source configuration of [consumer], if any, and applies the merge of the remaining
+     * ones to the input. It is a clean-up: an error of the input is only logged.
+     */
+    suspend fun invalidateSourceConfig(consumer: Any) = withLock {
+        if ((configs.remove(consumer) == null) || configs.isEmpty()) {
             return@withLock
         }
-        if ((configs.remove(consumer) != null) && configs.isNotEmpty()) {
-            try {
-                applyConfig(input.merge(configs.values))
-            } catch (t: Throwable) {
-                Logger.w(TAG, "Can't apply the ${input.name} source config: ${t.message}")
-            }
+        try {
+            input.setSourceConfig(input.merge(configs.values))
+        } catch (t: Throwable) {
+            Logger.w(TAG, "Can't apply the ${input.name} source config: ${t.message}")
         }
     }
 
@@ -133,17 +138,6 @@ internal class InputConsumers<C : Any>(
     }
 
     /**
-     * Throws if the input can't be reconfigured with [config] now: its configuration can't change
-     * while it streams.
-     */
-    private suspend fun applyConfig(config: C) {
-        require(!input.isStreaming || (input.sourceConfig == config)) {
-            "Can't change the source config while the input is streaming"
-        }
-        input.setSourceConfig(config)
-    }
-
-    /**
      * Throws if the input can't feed a consumer that needs [config].
      */
     private fun checkCanFeed(config: C?) {
@@ -171,7 +165,6 @@ internal class InputConsumers<C : Any>(
          */
         val name: String
         val hasSource: Boolean
-        val isStreaming: Boolean
         val sourceConfig: C?
 
         /**
@@ -187,6 +180,12 @@ internal class InputConsumers<C : Any>(
          */
         fun isCompatible(config: C, inputConfig: C): Boolean
 
+        /**
+         * Applies the merged configuration.
+         *
+         * @throws Throwable if the input can't apply it, for example because it streams and can't be
+         * reconfigured meanwhile
+         */
         suspend fun setSourceConfig(config: C)
         suspend fun start()
         suspend fun stop()

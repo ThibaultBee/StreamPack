@@ -91,11 +91,17 @@ interface IAudioPipelineConsumer {
      * result to the audio input. The configuration of the audio input can't change while it
      * streams.
      *
-     * @param config the configuration, or `null` to remove this output's configuration
+     * @param config the configuration
      * @throws Throwable if the configuration is not compatible with the other outputs', or if
      * it would change the configuration of the audio input while it streams
      */
-    suspend fun setSourceConfig(config: AudioSourceConfig?)
+    suspend fun setSourceConfig(config: AudioSourceConfig)
+
+    /**
+     * Removes the audio source configuration of this output: it doesn't constrain the other outputs
+     * anymore. It does nothing if there is none.
+     */
+    suspend fun invalidateSourceConfig()
 
     /**
      * Stops consuming audio. It stops the audio input if this output was the last audio consumer.
@@ -166,14 +172,22 @@ interface IVideoPipelineConsumer {
      * Sets the video source configuration this output needs.
      *
      * The pipeline merges it with the configurations of the other outputs and applies the
-     * result to the video input. The configuration of the video input can't change while it
-     * streams.
+     * result to the video input. While it streams, the video input only changes if an output needs
+     * a larger resolution: the frames are always scaled to the surface of each output, so the
+     * running outputs don't change, but their video may freeze shortly. Otherwise, it stays as it
+     * is, even if its resolution is larger than needed.
      *
-     * @param config the configuration, or `null` to remove this output's configuration
-     * @throws Throwable if the configuration is not compatible with the other outputs', or if
-     * it would change the configuration of the video input while it streams
+     * @param config the configuration
+     * @throws Throwable if the configuration is not compatible with the other outputs' (they must
+     * have the same fps and dynamic range), or if the video source can't apply it
      */
-    suspend fun setSourceConfig(config: VideoSourceConfig?)
+    suspend fun setSourceConfig(config: VideoSourceConfig)
+
+    /**
+     * Removes the video source configuration of this output: it doesn't constrain the other outputs
+     * anymore. It does nothing if there is none.
+     */
+    suspend fun invalidateSourceConfig()
 
     /**
      * Registers the output surface, disabled.

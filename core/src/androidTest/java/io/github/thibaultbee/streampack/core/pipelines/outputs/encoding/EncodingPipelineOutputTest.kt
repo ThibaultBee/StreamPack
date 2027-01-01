@@ -118,11 +118,7 @@ class EncodingPipelineOutputTest {
     @Test
     fun testSetAudioCodecConfigAndReject() = runTest {
         output = createOutput(endpointFactory = DummyEndpointFactory())
-        requireNotNull(connection.audio).onSetSourceConfig = { config ->
-            if (config != null) {
-                throw Exception()
-            }
-        }
+        requireNotNull(connection.audio).onSetSourceConfig = { throw Exception() }
         try {
             output.setAudioCodecConfig(AudioCodecConfig())
             fail("Should throw an exception")
@@ -143,13 +139,25 @@ class EncodingPipelineOutputTest {
     }
 
     @Test
+    fun testSetSameVideoCodecConfigReachesThePipeline() = runTest {
+        output = createOutput(endpointFactory = DummyEndpointFactory())
+        var numOfSourceConfigs = 0
+        requireNotNull(connection.video).onSetSourceConfig = { numOfSourceConfigs++ }
+
+        // The video source may have to go back to the resolution of this output
+        output.setVideoCodecConfig(VideoCodecConfig())
+        val surface = requireNotNull(connection.video).surface
+        output.setVideoCodecConfig(VideoCodecConfig())
+        assertEquals(2, numOfSourceConfigs)
+
+        // The encoder is not configured again
+        assertEquals(surface, requireNotNull(connection.video).surface)
+    }
+
+    @Test
     fun testSetVideoCodecConfigAndReject() = runTest {
         output = createOutput(endpointFactory = DummyEndpointFactory())
-        requireNotNull(connection.video).onSetSourceConfig = { config ->
-            if (config != null) {
-                throw Exception()
-            }
-        }
+        requireNotNull(connection.video).onSetSourceConfig = { throw Exception() }
         try {
             output.setVideoCodecConfig(VideoCodecConfig())
             fail("Should throw an exception")
@@ -157,6 +165,27 @@ class EncodingPipelineOutputTest {
             assertNull(output.videoCodecConfigFlow.value)
             assertNull(requireNotNull(connection.video).surface)
         }
+    }
+
+    @Test
+    fun testInvalidateAudioCodecConfig() = runTest {
+        output = createOutput(endpointFactory = DummyEndpointFactory())
+        output.setAudioCodecConfig(AudioCodecConfig())
+
+        output.invalidateAudioCodecConfig()
+        assertNull(output.audioCodecConfigFlow.value)
+        assertNull(requireNotNull(connection.audio).sourceConfig)
+    }
+
+    @Test
+    fun testInvalidateVideoCodecConfig() = runTest {
+        output = createOutput(endpointFactory = DummyEndpointFactory())
+        output.setVideoCodecConfig(VideoCodecConfig())
+
+        output.invalidateVideoCodecConfig()
+        assertNull(output.videoCodecConfigFlow.value)
+        assertNull(requireNotNull(connection.video).sourceConfig)
+        assertNull(requireNotNull(connection.video).surface)
     }
 
     @Test
@@ -259,7 +288,7 @@ class EncodingPipelineOutputTest {
 
         assertEquals(
             listOf(
-                "video.setSourceConfig(true)",
+                "video.setSourceConfig",
                 "video.addSurface",
                 "video.start",
                 "video.setSurfaceEnabled(true)",

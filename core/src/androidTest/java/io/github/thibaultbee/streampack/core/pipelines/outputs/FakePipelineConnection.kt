@@ -61,7 +61,7 @@ class FakePipelineConnection(withAudio: Boolean = true, withVideo: Boolean = tru
         /**
          * Called before a source configuration is accepted. Throw to reject it.
          */
-        var onSetSourceConfig: suspend (AudioSourceConfig?) -> Unit = {}
+        var onSetSourceConfig: suspend (AudioSourceConfig) -> Unit = {}
 
         /**
          * Called before a start is accepted. Throw to reject it.
@@ -77,10 +77,15 @@ class FakePipelineConnection(withAudio: Boolean = true, withVideo: Boolean = tru
         val isStarted: Boolean
             get() = sink != null
 
-        override suspend fun setSourceConfig(config: AudioSourceConfig?) {
+        override suspend fun setSourceConfig(config: AudioSourceConfig) {
             onSetSourceConfig(config)
             sourceConfig = config
-            record("audio.setSourceConfig(${config != null})")
+            record("audio.setSourceConfig")
+        }
+
+        override suspend fun invalidateSourceConfig() {
+            sourceConfig = null
+            record("audio.invalidateSourceConfig")
         }
 
         override suspend fun start(sink: IAudioFrameSink) {
@@ -99,7 +104,7 @@ class FakePipelineConnection(withAudio: Boolean = true, withVideo: Boolean = tru
         /**
          * Called before a source configuration is accepted. Throw to reject it.
          */
-        var onSetSourceConfig: suspend (VideoSourceConfig?) -> Unit = {}
+        var onSetSourceConfig: suspend (VideoSourceConfig) -> Unit = {}
 
         /**
          * Called before a start is accepted. Throw to reject it.
@@ -123,10 +128,15 @@ class FakePipelineConnection(withAudio: Boolean = true, withVideo: Boolean = tru
         var isStarted = false
             private set
 
-        override suspend fun setSourceConfig(config: VideoSourceConfig?) {
+        override suspend fun setSourceConfig(config: VideoSourceConfig) {
             onSetSourceConfig(config)
             sourceConfig = config
-            record("video.setSourceConfig(${config != null})")
+            record("video.setSourceConfig")
+        }
+
+        override suspend fun invalidateSourceConfig() {
+            sourceConfig = null
+            record("video.invalidateSourceConfig")
         }
 
         override suspend fun addSurface(descriptor: SurfaceDescriptor) {

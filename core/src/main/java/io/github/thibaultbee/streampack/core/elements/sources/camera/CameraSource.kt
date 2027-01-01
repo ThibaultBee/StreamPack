@@ -36,6 +36,7 @@ import io.github.thibaultbee.streampack.core.elements.sources.camera.utils.Camer
 import io.github.thibaultbee.streampack.core.elements.sources.camera.utils.CameraSurface
 import io.github.thibaultbee.streampack.core.elements.sources.camera.utils.CaptureRequestWithTargetsBuilder
 import io.github.thibaultbee.streampack.core.elements.sources.video.AbstractPreviewableSource
+import io.github.thibaultbee.streampack.core.elements.sources.video.IResizableSurfaceSourceInternal
 import io.github.thibaultbee.streampack.core.elements.sources.video.VideoSourceConfig
 import io.github.thibaultbee.streampack.core.elements.utils.time.Timebase
 import io.github.thibaultbee.streampack.core.logger.Logger
@@ -58,7 +59,8 @@ internal class CameraSource(
     private val context: Context,
     override val cameraId: String,
     dispatcherProvider: CameraDispatcherProvider,
-) : ICameraSourceInternal, ICameraSource, AbstractPreviewableSource() {
+) : ICameraSourceInternal, ICameraSource, AbstractPreviewableSource(),
+    IResizableSurfaceSourceInternal {
     private val defaultDispatcher = dispatcherProvider.default
     private val coroutineScope = CoroutineScope(defaultDispatcher)
 
@@ -191,6 +193,12 @@ internal class CameraSource(
         } catch (t: Throwable) {
             Logger.w(TAG, "Failed to set fps: ${t.message}")
         }
+    }
+
+    @RequiresPermission(Manifest.permission.CAMERA)
+    override suspend fun resize(resolution: Size, surface: Surface) = streamMutex.withLock {
+        // The camera takes its resolution from the surface
+        controller.addOutput(CameraSurface(STREAM_NAME, surface))
     }
 
 
