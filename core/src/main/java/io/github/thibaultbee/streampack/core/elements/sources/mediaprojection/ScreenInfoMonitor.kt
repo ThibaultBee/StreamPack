@@ -24,6 +24,7 @@ import io.github.thibaultbee.streampack.core.elements.utils.RotationValue
 import io.github.thibaultbee.streampack.core.elements.utils.extensions.isRotationPortrait
 import io.github.thibaultbee.streampack.core.elements.utils.extensions.landscapize
 import io.github.thibaultbee.streampack.core.elements.utils.extensions.portraitize
+import io.github.thibaultbee.streampack.core.elements.utils.extensions.scaleDownToFill
 import io.github.thibaultbee.streampack.core.elements.utils.extensions.screenRect
 import io.github.thibaultbee.streampack.core.elements.utils.extensions.size
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -105,5 +106,6 @@ internal class ScreenInfoMonitor(
  * The info of a captured screen. It never changes: a new size is a new info.
  */
 internal data class ScreenInfoProvider(val screenSize: Size) : DefaultSourceInfoProvider() {
-    override fun getSurfaceSize(targetResolution: Size) = screenSize
+    override fun getSurfaceSize(targetResolution: Size) =
+        screenSize.scaleDownToFill(targetResolution)
 }

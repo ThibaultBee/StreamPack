@@ -24,6 +24,7 @@ import android.view.Surface
 import io.github.thibaultbee.streampack.core.elements.sources.SourceState
 import io.github.thibaultbee.streampack.core.elements.sources.setStopped
 import io.github.thibaultbee.streampack.core.elements.sources.video.IReplaceableSurfaceSourceInternal
+import io.github.thibaultbee.streampack.core.elements.sources.video.IResizableSurfaceSourceInternal
 import io.github.thibaultbee.streampack.core.elements.sources.video.ISurfaceOutputReplacer
 import io.github.thibaultbee.streampack.core.elements.sources.video.IVideoSourceInternal
 import io.github.thibaultbee.streampack.core.elements.sources.video.VideoSourceConfig
@@ -55,7 +56,8 @@ internal class MediaProjectionVideoSource(
     override val mediaProjection: MediaProjection,
     private val handlerThreadExecutor: HandlerThreadExecutor,
     @RotationValue overrideRotation: Int? = null,
-) : IVideoSourceInternal, IReplaceableSurfaceSourceInternal, IMediaProjectionSource {
+) : IVideoSourceInternal, IReplaceableSurfaceSourceInternal, IResizableSurfaceSourceInternal,
+    IMediaProjectionSource {
     override val timebase = Timebase.UPTIME
 
     /**
@@ -65,7 +67,7 @@ internal class MediaProjectionVideoSource(
 
     /**
      * The screen info the output surface has been created for. It only changes without an output, or
-     * together with the output: the virtual display always has the size of its surface.
+     * together with the output.
      */
     @Volatile
     override var infoProvider: ScreenInfoProvider = screenInfoMonitor.infoFlow.value
@@ -74,7 +76,17 @@ internal class MediaProjectionVideoSource(
     override val stateFlow: StateFlow<SourceState>
         field = MutableStateFlow<SourceState>(SourceState.Idle)
 
+    /**
+     * The last configured resolution. The screen is scaled down to what it needs.
+     */
+    private var targetResolution: Size? = null
+
     private var outputSurface: Surface? = null
+
+    /**
+     * The size of [outputSurface]. The virtual display always has the same size.
+     */
+    private var outputSize: Size? = null
 
     @Volatile
     override var outputReplacer: ISurfaceOutputReplacer? = null
@@ -155,26 +167,59 @@ internal class MediaProjectionVideoSource(
         if (screenInfo == infoProvider) {
             return
         }
-        val screenSize = screenInfo.screenSize
-        outputReplacer?.replaceOutput(screenInfo) { newSurface ->
-            Logger.i(TAG, "Screen size changed to $screenSize")
-            synchronized(virtualDisplayLock) {
-                virtualDisplay?.apply {
-                    // Detached while it is resized: no frame of the new size in the previous surface
-                    surface = null
-                    resize(screenSize.width, screenSize.height, context.densityDpi)
-                    surface = newSurface
-                }
-                outputSurface = newSurface
-                infoProvider = screenInfo
-            }
+        outputReplacer?.replaceOutput(screenInfo) { newSurface, newSize ->
+            Logger.i(TAG, "Screen size changed to ${screenInfo.screenSize}")
+            switchOutput(newSurface, newSize)
+            infoProvider = screenInfo
         }
+    }
+
+    /**
+     * Moves the virtual display to another surface. It is not created again: since Android 14, it
+     * can only be created once.
+     *
+     * If it fails, the virtual display goes back to the previous surface.
+     */
+    private fun switchOutput(newSurface: Surface, newSize: Size) =
+        synchronized(virtualDisplayLock) {
+            try {
+                virtualDisplay?.moveTo(newSurface, newSize)
+            } catch (t: Throwable) {
+                try {
+                    outputSize?.let { virtualDisplay?.moveTo(outputSurface, it) }
+                } catch (restoreError: Throwable) {
+                    t.addSuppressed(restoreError)
+                    stop()
+                }
+                throw t
+            }
+            outputSurface = newSurface
+            outputSize = newSize
+        }
+
+    private fun VirtualDisplay.moveTo(newSurface: Surface?, newSize: Size) {
+        // Detached while it is resized: no frame of the new size in the previous surface
+        surface = null
+        resize(newSize.width, newSize.height, context.densityDpi)
+        surface = newSurface
     }
 
     override suspend fun getOutput() = outputSurface
 
     override suspend fun setOutput(surface: Surface) {
         outputSurface = surface
+        outputSize = surfaceSize()
+    }
+
+    /**
+     * The size of an output surface created for the last configuration.
+     */
+    private fun surfaceSize() =
+        targetResolution?.let { infoProvider.getSurfaceSize(it) } ?: infoProvider.screenSize
+
+    override suspend fun resize(resolution: Size, surface: Surface) {
+        switchOutput(surface, infoProvider.getSurfaceSize(resolution))
+        targetResolution = resolution
     }
 
     override suspend fun resetOutput() {
@@ -188,6 +233,7 @@ internal class MediaProjectionVideoSource(
         if (outputSurface == null) {
             infoProvider = screenInfoMonitor.infoFlow.value
         }
+        targetResolution = config.resolution
     }
 
     override suspend fun startStream() {
@@ -202,13 +248,13 @@ internal class MediaProjectionVideoSource(
     }
 
     private fun createVirtualDisplay() {
-        val screenSize = infoProvider.screenSize
+        val size = outputSize ?: surfaceSize()
 
         synchronized(virtualDisplayLock) {
             virtualDisplay = mediaProjection.createVirtualDisplay(
                 VIRTUAL_DISPLAY_NAME,
-                screenSize.width,
-                screenSize.height,
+                size.width,
+                size.height,
                 context.densityDpi,
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
                 outputSurface,

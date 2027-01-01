@@ -22,32 +22,46 @@ import io.github.thibaultbee.streampack.core.elements.sources.SourceState
 import io.github.thibaultbee.streampack.core.elements.sources.setStopped
 import io.github.thibaultbee.streampack.core.elements.sources.video.AbstractPreviewableSource
 import io.github.thibaultbee.streampack.core.elements.sources.video.DefaultSourceInfoProvider
+import io.github.thibaultbee.streampack.core.elements.sources.video.IResizableSurfaceSourceInternal
 import io.github.thibaultbee.streampack.core.elements.sources.video.ISourceInfoProvider
-import io.github.thibaultbee.streampack.core.elements.sources.video.ISurfaceSourceInternal
 import io.github.thibaultbee.streampack.core.elements.sources.video.IVideoSourceInternal
 import io.github.thibaultbee.streampack.core.elements.sources.video.VideoSourceConfig
+import io.github.thibaultbee.streampack.core.elements.utils.extensions.scaleDownToFill
 import io.github.thibaultbee.streampack.core.elements.utils.time.Timebase
 import io.github.thibaultbee.streampack.core.utils.InternalStreamPackApi
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.withContext
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
 
 /**
  * Video source that streams a [Bitmap].
+ *
+ * A bitmap larger than what the outputs need is scaled down once, instead of being drawn at its full
+ * size for each frame. It is never scaled up.
  */
 // TODO: move to coroutines instead of ExecutorService
 @OptIn(InternalStreamPackApi::class)
 internal class BitmapSource(override val bitmap: Bitmap) : AbstractPreviewableSource(),
     IVideoSourceInternal,
-    ISurfaceSourceInternal,
+    IResizableSurfaceSourceInternal,
     IBitmapSource {
     override val timebase = Timebase.UPTIME
     override val infoProvider: ISourceInfoProvider = SourceInfoProvider()
 
     private var videoSourceConfig: VideoSourceConfig? = null
 
+    /**
+     * The bitmap drawn into the output: [bitmap], or a smaller copy. It has the size of the output
+     * surface.
+     */
+    @Volatile
+    private var outputBitmap: Bitmap = bitmap
+
+    @Volatile
     private var outputSurface: Surface? = null
     private var previewSurface: Surface? = null
 
@@ -112,7 +126,31 @@ internal class BitmapSource(override val bitmap: Bitmap) : AbstractPreviewableSo
         require(!config.dynamicRangeProfile.isHdr) {
             "Bitmap source does not support HDR"
         }
+        outputBitmap = scaleBitmap(config.resolution)
         videoSourceConfig = config
+    }
+
+    override suspend fun resize(resolution: Size, surface: Surface) {
+        val config = requireNotNull(videoSourceConfig) { "Video source is not configured" }
+        val resizedBitmap = scaleBitmap(resolution)
+
+        // On the drawing thread: a drawing in progress into the previous surface ends first
+        withContext(Dispatchers.IO) {
+            outputExecutor.submit {
+                outputBitmap = resizedBitmap
+                outputSurface = surface
+            }.get()
+        }
+        videoSourceConfig = config.copy(resolution = resolution)
+    }
+
+    private fun scaleBitmap(targetResolution: Size): Bitmap {
+        val size = infoProvider.getSurfaceSize(targetResolution)
+        return if ((size.width == bitmap.width) && (size.height == bitmap.height)) {
+            bitmap
+        } else {
+            Bitmap.createScaledBitmap(bitmap, size.width, size.height, true)
+        }
     }
 
     override suspend fun startStream() {
@@ -141,11 +179,9 @@ internal class BitmapSource(override val bitmap: Bitmap) : AbstractPreviewableSo
 
     private fun drawOutput() {
         outputSurface?.let {
-            bitmap.let { bitmap ->
-                val canvas = it.lockCanvas(null)
-                canvas.drawBitmap(bitmap, 0f, 0f, null)
-                it.unlockCanvasAndPost(canvas)
-            }
+            val canvas = it.lockCanvas(null)
+            canvas.drawBitmap(outputBitmap, 0f, 0f, null)
+            it.unlockCanvasAndPost(canvas)
         }
     }
 
@@ -158,8 +194,7 @@ internal class BitmapSource(override val bitmap: Bitmap) : AbstractPreviewableSo
     }
 
     private inner class SourceInfoProvider : DefaultSourceInfoProvider(rotationDegrees = 0) {
-        override fun getSurfaceSize(targetResolution: Size): Size {
-            return Size(bitmap.width, bitmap.height)
-        }
+        override fun getSurfaceSize(targetResolution: Size) =
+            Size(bitmap.width, bitmap.height).scaleDownToFill(targetResolution)
     }
 }

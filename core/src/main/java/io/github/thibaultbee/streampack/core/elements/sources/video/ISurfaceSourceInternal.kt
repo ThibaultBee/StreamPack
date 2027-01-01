@@ -115,13 +115,14 @@ fun interface ISurfaceOutputReplacer {
      * no output.
      *
      * @param infoProvider the new info. Its values must not change afterwards.
-     * @param switchOutput moves the source to the new surface. Once it returns, the source must not
+     * @param switchOutput moves the source to the new surface. `surfaceSize` is the size of this
+     * surface: [ISourceInfoProvider.getSurfaceSize] for the current resolution. Once it returns, the source must not
      * draw into the previous surface, [ISurfaceSourceInternal.getOutput] must return the new
      * surface and [IVideoSourceInternal.infoProvider] the new info. If it throws, the source must
      * still use the previous surface.
      */
     suspend fun replaceOutput(
         infoProvider: ISourceInfoProvider,
-        switchOutput: suspend (newSurface: Surface) -> Unit
+        switchOutput: suspend (newSurface: Surface, surfaceSize: Size) -> Unit
     )
 }

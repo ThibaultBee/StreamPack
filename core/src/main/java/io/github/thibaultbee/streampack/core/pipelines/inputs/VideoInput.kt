@@ -120,8 +120,7 @@ interface IVideoInput : ISnapshotable {
      * need before the stream: the video source uses it from the start.
      *
      * It is not a limit: a larger output still raises the resolution of the video source. The
-     * resolution of the outputs doesn't change. A source with its own size (screen, bitmap) ignores
-     * it. A larger resolution uses more power: only set it if you need it.
+     * resolution of the outputs doesn't change. The screen and a bitmap are never scaled up. A larger resolution uses more power: only set it if you need it.
      *
      * It is kept when the video source or the configuration changes. It can be set at any time, but
      * while streaming, a larger resolution freezes the video shortly. A smaller one is only used
@@ -478,7 +477,7 @@ internal class VideoInput(
         val infoProvider = videoSource.infoProvider
         val inputInfo = buildInputInfo(infoProvider, videoConfig)
         if (infoProvider.getSurfaceSize(previousVideoConfig.resolution) == inputInfo.surfaceSize) {
-            // The source has its own size (screen, bitmap)
+            // The source has its own size, or it is not scaled up further (screen, bitmap)
             return
         }
 
@@ -532,7 +531,7 @@ internal class VideoInput(
     private suspend fun replaceSourceSurface(
         videoSource: ISurfaceSourceInternal,
         infoProvider: ISourceInfoProvider,
-        switchOutput: suspend (Surface) -> Unit
+        switchOutput: suspend (Surface, Size) -> Unit
     ) {
         sourceMutex.withLock {
             val sourceConfig = sourceConfig
@@ -549,12 +548,10 @@ internal class VideoInput(
              * must be left behind if the source is released meanwhile.
              */
             withContext(NonCancellable) {
-                replaceSourceSurfaceUnsafe(
-                    videoSource,
-                    previousSurface,
-                    buildInputInfo(infoProvider, sourceConfig),
-                    switchOutput
-                )
+                val inputInfo = buildInputInfo(infoProvider, sourceConfig)
+                replaceSourceSurfaceUnsafe(videoSource, previousSurface, inputInfo) { newSurface ->
+                    switchOutput(newSurface, inputInfo.surfaceSize)
+                }
             }
         }
     }

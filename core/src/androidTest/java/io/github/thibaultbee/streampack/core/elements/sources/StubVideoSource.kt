@@ -40,7 +40,7 @@ class StubVideoSurfaceSource(override val timebase: Timebase = Timebase.REALTIME
         newInfoProvider: ISourceInfoProvider,
         onSwitch: suspend () -> Unit = {}
     ) {
-        requireNotNull(outputReplacer).replaceOutput(newInfoProvider) { newSurface ->
+        requireNotNull(outputReplacer).replaceOutput(newInfoProvider) { newSurface, _ ->
             onSwitch()
             outputSurface = newSurface
             infoProvider = newInfoProvider

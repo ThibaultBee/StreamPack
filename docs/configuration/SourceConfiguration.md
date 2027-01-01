@@ -74,10 +74,11 @@ streamer.setVideoSource(VideoSources.bitmap(bitmap))
 
 The video source runs at the largest resolution of the configured outputs. You can configure a
 larger output while another one streams (for example, start a 1080p recording during a 720p live).
-The running output is not restarted and keeps its own resolution, but the camera has to restart its
-capture session at the larger resolution: the video of the live freezes shortly.
+The running output is not restarted and keeps its own resolution, but the video source has to change
+its resolution. For example, the camera restarts its capture session: the video of the live freezes
+shortly.
 
-Use `setMaxResolutionHint` to avoid this restart. Before the stream, set the largest resolution you
+Use `setMaxResolutionHint` to avoid this change. Before the stream, set the largest resolution you
 will need: the video source uses it from the start, so it doesn't change when you configure the
 larger output.
 
@@ -90,8 +91,8 @@ the larger output: this would freeze the video for nothing. It follows the outpu
 the next time you set a configuration or the hint after the stream.
 
 It is a hint, not a limit: a larger output still raises the resolution of the video source, and the
-resolution of the outputs doesn't change. The screen and bitmap sources have their own size and
-ignore it. A larger resolution uses more power: only set it if you need it.
+resolution of the outputs doesn't change. The screen and a bitmap are scaled down to what the outputs
+need, but never up. A larger resolution uses more power: only set it if you need it.
 
 !!! note "All video outputs must still have the same fps. A custom source must support a change of resolution: see [Creating Custom Sources](../use_cases/CustomSources.md)."
 

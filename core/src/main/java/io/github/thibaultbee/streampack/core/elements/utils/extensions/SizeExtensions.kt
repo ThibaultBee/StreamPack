@@ -58,6 +58,26 @@ internal val Size.numOfPixels: Long
     get() = width.toLong() * height
 
 /**
+ * Scales the size down to what is needed to fill [resolution], in landscape and in portrait, without
+ * scaling the content up. The ratio is kept and the size is never scaled up.
+ *
+ * @param resolution the resolution to fill
+ * @return the scaled down size, or this size if it is not larger than needed
+ */
+internal fun Size.scaleDownToFill(resolution: Size): Size {
+    val targetSide = max(resolution.width, resolution.height)
+    val smallestSide = min(width, height)
+    return if (targetSide >= smallestSide) {
+        this
+    } else {
+        Size(
+            (width.toLong() * targetSide / smallestSide).toInt(),
+            (height.toLong() * targetSide / smallestSide).toInt()
+        )
+    }
+}
+
+/**
  * Reverses width and height for a [Size].
  *
  * @param size the size to reverse
