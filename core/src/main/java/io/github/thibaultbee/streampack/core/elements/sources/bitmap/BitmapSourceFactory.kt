@@ -33,7 +33,7 @@ internal class BitmapSourceFactory(private val bitmap: Bitmap) : IVideoSource.Fa
         context: Context,
         dispatcherProvider: IVideoDispatcherProvider
     ): IVideoSourceInternal {
-        return BitmapSource(bitmap)
+        return BitmapSource(bitmap, dispatcherProvider.io)
     }
 
     override fun isSourceEquals(source: IVideoSourceInternal?): Boolean {

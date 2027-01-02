@@ -26,26 +26,34 @@ import io.github.thibaultbee.streampack.core.elements.sources.video.IResizableSu
 import io.github.thibaultbee.streampack.core.elements.sources.video.ISourceInfoProvider
 import io.github.thibaultbee.streampack.core.elements.sources.video.IVideoSourceInternal
 import io.github.thibaultbee.streampack.core.elements.sources.video.VideoSourceConfig
+import io.github.thibaultbee.streampack.core.elements.utils.CoroutineScheduler
 import io.github.thibaultbee.streampack.core.elements.utils.extensions.scaleDownToFill
 import io.github.thibaultbee.streampack.core.elements.utils.time.Timebase
+import io.github.thibaultbee.streampack.core.logger.Logger
 import io.github.thibaultbee.streampack.core.utils.InternalStreamPackApi
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.withContext
-import java.util.concurrent.Executors
-import java.util.concurrent.Future
-import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
+import androidx.core.graphics.scale
 
 /**
  * Video source that streams a [Bitmap].
  *
  * A bitmap larger than what the outputs need is scaled down once, instead of being drawn at its full
  * size for each frame. It is never scaled up.
+ *
+ * @param bitmap the bitmap to stream
+ * @param drawingDispatcher the dispatcher to draw on. A draw can block until a buffer is available.
  */
-// TODO: move to coroutines instead of ExecutorService
 @OptIn(InternalStreamPackApi::class)
-internal class BitmapSource(override val bitmap: Bitmap) : AbstractPreviewableSource(),
+internal class BitmapSource(
+    override val bitmap: Bitmap,
+    private val drawingDispatcher: CoroutineDispatcher
+) : AbstractPreviewableSource(),
     IVideoSourceInternal,
     IResizableSurfaceSourceInternal,
     IBitmapSource {
@@ -53,6 +61,11 @@ internal class BitmapSource(override val bitmap: Bitmap) : AbstractPreviewableSo
     override val infoProvider: ISourceInfoProvider = SourceInfoProvider()
 
     private var videoSourceConfig: VideoSourceConfig? = null
+
+    /**
+     * Held while a frame is drawn into the output. [resize] takes it to wait for a draw in progress.
+     */
+    private val outputMutex = Mutex()
 
     /**
      * The bitmap drawn into the output: [bitmap], or a smaller copy. It has the size of the output
@@ -63,13 +76,17 @@ internal class BitmapSource(override val bitmap: Bitmap) : AbstractPreviewableSo
 
     @Volatile
     private var outputSurface: Surface? = null
+
+    @Volatile
     private var previewSurface: Surface? = null
 
-    private val outputExecutor = Executors.newSingleThreadScheduledExecutor()
-    private var outputScheduler: Future<*>? = null
+    private var outputScheduler: CoroutineScheduler? = null
 
-    private val previewExecutor = Executors.newSingleThreadScheduledExecutor()
-    private var previewScheduler: Future<*>? = null
+    // 1 frame per second. We don't need more for preview.
+    private val previewScheduler =
+        CoroutineScheduler(1.seconds, drawingDispatcher, initialDelay = Duration.ZERO) {
+            previewSurface?.draw(bitmap)
+        }
 
     override val stateFlow: StateFlow<SourceState>
         field = MutableStateFlow<SourceState>(SourceState.Idle)
@@ -94,17 +111,15 @@ internal class BitmapSource(override val bitmap: Bitmap) : AbstractPreviewableSo
         requireNotNull(previewSurface) { "Preview surface must be set before starting preview" }
 
         isPreviewingFlow.emit(true)
-        previewScheduler = previewExecutor.scheduleWithFixedDelay(
-            ::drawPreview,
-            0,
-            1000, // 1 frame per second. We don't need more for preview.
-            TimeUnit.MILLISECONDS
-        )
+        previewScheduler.start()
     }
 
     override suspend fun stopPreview() {
-        previewScheduler?.cancel(true)
-        isPreviewingFlow.emit(false)
+        try {
+            previewScheduler.stopAndJoin()
+        } finally {
+            isPreviewingFlow.emit(false)
+        }
     }
 
     override suspend fun resetPreviewImpl() {
@@ -134,12 +149,10 @@ internal class BitmapSource(override val bitmap: Bitmap) : AbstractPreviewableSo
         val config = requireNotNull(videoSourceConfig) { "Video source is not configured" }
         val resizedBitmap = scaleBitmap(resolution)
 
-        // On the drawing thread: a drawing in progress into the previous surface ends first
-        withContext(Dispatchers.IO) {
-            outputExecutor.submit {
-                outputBitmap = resizedBitmap
-                outputSurface = surface
-            }.get()
+        // A draw in progress into the previous surface ends first
+        outputMutex.withLock {
+            outputBitmap = resizedBitmap
+            outputSurface = surface
         }
         videoSourceConfig = config.copy(resolution = resolution)
     }
@@ -149,7 +162,7 @@ internal class BitmapSource(override val bitmap: Bitmap) : AbstractPreviewableSo
         return if ((size.width == bitmap.width) && (size.height == bitmap.height)) {
             bitmap
         } else {
-            Bitmap.createScaledBitmap(bitmap, size.width, size.height, true)
+            bitmap.scale(size.width, size.height)
         }
     }
 
@@ -159,42 +172,53 @@ internal class BitmapSource(override val bitmap: Bitmap) : AbstractPreviewableSo
         requireNotNull(outputSurface) { "Output surface must be set before starting stream" }
 
         stateFlow.value = SourceState.Streaming
-        outputScheduler = outputExecutor.scheduleWithFixedDelay(
-            ::drawOutput,
-            0,
-            1000 / sourceConfig.fps.toLong(),
-            TimeUnit.MILLISECONDS
-        )
+        outputScheduler?.stop()
+        outputScheduler = CoroutineScheduler(
+            1.seconds / sourceConfig.fps,
+            drawingDispatcher,
+            initialDelay = Duration.ZERO
+        ) {
+            outputMutex.withLock {
+                outputSurface?.draw(outputBitmap)
+            }
+        }.also { it.start() }
     }
 
     override suspend fun stopStream() {
-        outputScheduler?.cancel(true)
-        stateFlow.setStopped()
-    }
-
-    override suspend fun release() {
-        outputExecutor.shutdown()
-        previewExecutor.shutdown()
-    }
-
-    private fun drawOutput() {
-        outputSurface?.let {
-            val canvas = it.lockCanvas(null)
-            canvas.drawBitmap(outputBitmap, 0f, 0f, null)
-            it.unlockCanvasAndPost(canvas)
+        try {
+            outputScheduler?.stopAndJoin()
+        } finally {
+            stateFlow.setStopped()
         }
     }
 
-    private fun drawPreview() {
-        previewSurface?.let {
-            val canvas = it.lockCanvas(null)
-            canvas.drawBitmap(bitmap, 0f, 0f, null)
-            it.unlockCanvasAndPost(canvas)
+    override suspend fun release() {
+        outputScheduler?.stop()
+        previewScheduler.stop()
+    }
+
+    /**
+     * Draws [bitmap]. A frame that can't be drawn is skipped.
+     */
+    private fun Surface.draw(bitmap: Bitmap) {
+        try {
+            val canvas = lockCanvas(null)
+            try {
+                canvas.drawBitmap(bitmap, 0f, 0f, null)
+            } finally {
+                unlockCanvasAndPost(canvas)
+            }
+        } catch (t: Throwable) {
+            Logger.w(TAG, "Can't draw the bitmap: ${t.message}")
         }
     }
 
     private inner class SourceInfoProvider : DefaultSourceInfoProvider(rotationDegrees = 0) {
         override fun getSurfaceSize(targetResolution: Size) =
             Size(bitmap.width, bitmap.height).scaleDownToFill(targetResolution)
+    }
+
+    private companion object {
+        private const val TAG = "BitmapSource"
     }
 }
