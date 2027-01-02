@@ -22,24 +22,30 @@ import android.util.Size
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.thibaultbee.streampack.core.elements.encoders.AudioCodecConfig
 import io.github.thibaultbee.streampack.core.elements.encoders.VideoCodecConfig
+import io.github.thibaultbee.streampack.core.elements.sources.SourceState
 import io.github.thibaultbee.streampack.core.elements.sources.StubAudioSource
+import io.github.thibaultbee.streampack.core.elements.sources.StubFixedVideoSurfaceSource
 import io.github.thibaultbee.streampack.core.elements.sources.StubVideoSurfaceSource
 import io.github.thibaultbee.streampack.core.elements.sources.audio.IAudioSource
 import io.github.thibaultbee.streampack.core.elements.sources.audio.IAudioSourceInternal
+import io.github.thibaultbee.streampack.core.elements.sources.video.DefaultSourceInfoProvider
 import io.github.thibaultbee.streampack.core.elements.sources.video.IVideoSource
 import io.github.thibaultbee.streampack.core.elements.sources.video.IVideoSourceInternal
-import io.github.thibaultbee.streampack.core.pipelines.outputs.StubAudioAsyncPipelineOutput
-import io.github.thibaultbee.streampack.core.pipelines.outputs.StubAudioSyncConfigurableEncodingPipelineOutputInternal
-import io.github.thibaultbee.streampack.core.pipelines.outputs.StubAudioSyncVideoSurfacePipelineOutput
-import io.github.thibaultbee.streampack.core.pipelines.outputs.StubAudioSyncVideoSurfacePipelineOutputInternal
-import io.github.thibaultbee.streampack.core.pipelines.outputs.StubVideoSurfaceConfigurableEncodingPipelineOutputInternal
-import io.github.thibaultbee.streampack.core.pipelines.outputs.StubVideoSurfacePipelineOutput
+import io.github.thibaultbee.streampack.core.elements.utils.extensions.sourceConfig
+import io.github.thibaultbee.streampack.core.pipelines.outputs.createStubAudioConfigurableOutput
+import io.github.thibaultbee.streampack.core.pipelines.outputs.createStubOutput
+import io.github.thibaultbee.streampack.core.pipelines.outputs.createStubVideoConfigurableOutput
 import io.github.thibaultbee.streampack.core.utils.ExecutorRecordingDispatcherProvider
 import io.github.thibaultbee.streampack.core.utils.InternalStreamPackApi
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -81,70 +87,122 @@ class StreamerPipelineTest {
     // Test on source
     @Test
     fun testStartStreamSources() = runTest {
-
-        val output = StubAudioSyncVideoSurfacePipelineOutputInternal(resolution = Size(640, 480))
-
         streamerPipeline = buildStreamerPipeline(
             context,
             StubAudioSource.Factory(),
             StubVideoSurfaceSource.Factory()
         )
-        streamerPipeline.addOutput(output)
+        streamerPipeline.createStubOutput()
 
         val audioSource = streamerPipeline.audioInput.sourceFlow.value as IAudioSourceInternal
         val videoSource = streamerPipeline.videoInput.sourceFlow.value as IVideoSourceInternal
 
         streamerPipeline.startStream()
         assertTrue(streamerPipeline.isStreamingFlow.first { it })
-        assertTrue(audioSource.isStreamingFlow.value)
-        assertTrue(videoSource.isStreamingFlow.value)
+        assertTrue(audioSource.stateFlow.value.isStreaming)
+        assertTrue(videoSource.stateFlow.value.isStreaming)
 
         streamerPipeline.stopStream()
         assertFalse(streamerPipeline.isStreamingFlow.first { !it })
-        assertFalse(audioSource.isStreamingFlow.value)
-        assertFalse(videoSource.isStreamingFlow.value)
+        assertFalse(audioSource.stateFlow.value.isStreaming)
+        assertFalse(videoSource.stateFlow.value.isStreaming)
     }
 
-    // Test on add/remove output
     @Test
-    fun testAddSameOutputMultipleTimes() = runTest {
-        val output = StubAudioSyncVideoSurfacePipelineOutputInternal(resolution = Size(640, 480))
-
+    fun testSourceInterruptionIsRelayedAndKept() = runTest {
         streamerPipeline = buildStreamerPipeline(
             context,
             StubAudioSource.Factory(),
             StubVideoSurfaceSource.Factory()
         )
-        streamerPipeline.addOutput(output)
+        streamerPipeline.createStubOutput()
+        val videoSource = streamerPipeline.videoInput.sourceFlow.value as StubVideoSurfaceSource
+        val interrupted = SourceState.Interrupted(SourceState.Reason.IN_USE_BY_ANOTHER_APP)
+
+        streamerPipeline.startStream()
+        assertEquals(
+            SourceState.Streaming,
+            streamerPipeline.videoInput.sourceStateFlow.first { it == SourceState.Streaming }
+        )
+
+        // Another app takes the camera
+        videoSource.interrupt(SourceState.Reason.IN_USE_BY_ANOTHER_APP)
+        assertEquals(
+            interrupted,
+            streamerPipeline.videoInput.sourceStateFlow.first { it is SourceState.Interrupted }
+        )
+        assertFalse(streamerPipeline.videoInput.isStreamingFlow.first { !it })
+
+        // Stopping the input after the interruption keeps its reason
+        streamerPipeline.stopStream()
+        assertEquals(interrupted, videoSource.stateFlow.value)
+        assertEquals(interrupted, streamerPipeline.videoInput.sourceStateFlow.value)
+    }
+
+    @Test
+    fun testSilencedSourceKeepsStreaming() = runTest {
+        streamerPipeline = buildStreamerPipeline(
+            context,
+            StubAudioSource.Factory(),
+            StubVideoSurfaceSource.Factory()
+        )
+        val output = streamerPipeline.createStubOutput()
+        val audioSource = streamerPipeline.audioInput.sourceFlow.value as StubAudioSource
+
+        streamerPipeline.startStream()
+        audioSource.interrupt(SourceState.Reason.SILENCED)
+        assertEquals(
+            SourceState.Interrupted(SourceState.Reason.SILENCED),
+            streamerPipeline.audioInput.sourceStateFlow.first { it is SourceState.Interrupted }
+        )
+
+        // A silenced source still delivers (silent) frames: nothing stops
+        assertTrue(audioSource.stateFlow.value.isStreaming)
+        assertTrue(streamerPipeline.audioInput.isStreamingFlow.value)
+        assertTrue(output.isStreamingFlow.value)
+    }
+
+    // Test on create/release output
+    @Test
+    fun testCreateOutputAfterRelease() = runTest {
+        streamerPipeline = buildStreamerPipeline(
+            context,
+            StubAudioSource.Factory(),
+            StubVideoSurfaceSource.Factory()
+        )
+        streamerPipeline.release()
         try {
-            streamerPipeline.addOutput(output)
-            fail("StreamerPipeline should not accept same output multiple times")
+            streamerPipeline.createStubOutput()
+            fail("StreamerPipeline should not create an output once released")
         } catch (_: Throwable) {
         }
     }
 
     @Test
-    fun testRemoveOutput() = runTest {
-        val output = StubAudioSyncVideoSurfacePipelineOutputInternal(resolution = Size(640, 480))
-
+    fun testReleaseOutput() = runTest {
         streamerPipeline = buildStreamerPipeline(
             context,
             StubAudioSource.Factory(),
             StubVideoSurfaceSource.Factory()
         )
-        streamerPipeline.addOutput(output)
+        val output = streamerPipeline.createStubOutput()
+        val audioSource = streamerPipeline.audioInput.sourceFlow.value as IAudioSourceInternal
+        val videoSource = streamerPipeline.videoInput.sourceFlow.value as IVideoSourceInternal
 
         streamerPipeline.startStream()
         assertTrue(streamerPipeline.isStreamingFlow.value)
         assertTrue(output.isStreamingFlow.value)
 
-        streamerPipeline.removeOutput(output)
+        // Releasing a streaming output removes it from the pipeline and stops the inputs
+        output.release()
         assertFalse(streamerPipeline.isStreamingFlow.value)
-        assertTrue(output.isStreamingFlow.value)
+        assertFalse(audioSource.stateFlow.value.isStreaming)
+        assertFalse(videoSource.stateFlow.value.isStreaming)
 
-        // Release output
+        // The pipeline has no output anymore
         try {
-            output.release()
+            streamerPipeline.startStream()
+            fail("StreamerPipeline should not start without output")
         } catch (_: Throwable) {
         }
     }
@@ -152,16 +210,13 @@ class StreamerPipelineTest {
     // Test on config
     @Test
     fun testWith2CompatibleAudioCodecConfig() = runTest {
-        val firstOutput = StubAudioSyncConfigurableEncodingPipelineOutputInternal()
-        val secondOutput = StubAudioSyncConfigurableEncodingPipelineOutputInternal()
-
         streamerPipeline = buildStreamerPipeline(
             context,
             StubAudioSource.Factory(),
             StubVideoSurfaceSource.Factory()
         )
-        streamerPipeline.addOutput(firstOutput)
-        streamerPipeline.addOutput(secondOutput)
+        val firstOutput = streamerPipeline.createStubAudioConfigurableOutput()
+        val secondOutput = streamerPipeline.createStubAudioConfigurableOutput()
 
         firstOutput.setAudioCodecConfig(AudioCodecConfig(startBitrate = 128_000))
 
@@ -172,16 +227,13 @@ class StreamerPipelineTest {
 
     @Test
     fun testWith2IncompatibleAudioCodecConfig() = runTest {
-        val firstOutput = StubAudioSyncConfigurableEncodingPipelineOutputInternal()
-        val secondOutput = StubAudioSyncConfigurableEncodingPipelineOutputInternal()
-
         streamerPipeline = buildStreamerPipeline(
             context,
             StubAudioSource.Factory(),
             StubVideoSurfaceSource.Factory()
         )
-        streamerPipeline.addOutput(firstOutput)
-        streamerPipeline.addOutput(secondOutput)
+        val firstOutput = streamerPipeline.createStubAudioConfigurableOutput()
+        val secondOutput = streamerPipeline.createStubAudioConfigurableOutput()
 
         firstOutput.setAudioCodecConfig(AudioCodecConfig(sampleRate = 48000))
 
@@ -196,16 +248,13 @@ class StreamerPipelineTest {
 
     @Test
     fun testWith2CompatibleVideoCodecConfig() = runTest {
-        val firstOutput = StubVideoSurfaceConfigurableEncodingPipelineOutputInternal()
-        val secondOutput = StubVideoSurfaceConfigurableEncodingPipelineOutputInternal()
-
         streamerPipeline = buildStreamerPipeline(
             context,
             StubAudioSource.Factory(),
             StubVideoSurfaceSource.Factory()
         )
-        streamerPipeline.addOutput(firstOutput)
-        streamerPipeline.addOutput(secondOutput)
+        val firstOutput = streamerPipeline.createStubVideoConfigurableOutput()
+        val secondOutput = streamerPipeline.createStubVideoConfigurableOutput()
 
         firstOutput.setVideoCodecConfig(VideoCodecConfig(mimeType = MediaFormat.MIMETYPE_VIDEO_AVC))
 
@@ -216,16 +265,13 @@ class StreamerPipelineTest {
 
     @Test
     fun testWith2IncompatibleVideoCodecConfig() = runTest {
-        val firstOutput = StubVideoSurfaceConfigurableEncodingPipelineOutputInternal()
-        val secondOutput = StubVideoSurfaceConfigurableEncodingPipelineOutputInternal()
-
         streamerPipeline = buildStreamerPipeline(
             context,
             StubAudioSource.Factory(),
             StubVideoSurfaceSource.Factory()
         )
-        streamerPipeline.addOutput(firstOutput)
-        streamerPipeline.addOutput(secondOutput)
+        val firstOutput = streamerPipeline.createStubVideoConfigurableOutput()
+        val secondOutput = streamerPipeline.createStubVideoConfigurableOutput()
 
         firstOutput.setVideoCodecConfig(VideoCodecConfig(fps = 30))
 
@@ -236,6 +282,208 @@ class StreamerPipelineTest {
             fail("StreamerPipeline should not accept incompatible video config")
         } catch (_: Throwable) {
         }
+    }
+
+    // Test on video source resolution
+    @Test
+    fun testLargerVideoOutputWhileStreaming() = runTest {
+        streamerPipeline = buildStreamerPipeline(
+            context,
+            audioSource = null,
+            StubVideoSurfaceSource.Factory()
+        )
+        val firstOutput = streamerPipeline.createStubVideoConfigurableOutput()
+        val secondOutput = streamerPipeline.createStubVideoConfigurableOutput()
+        val videoSource = streamerPipeline.videoInput.sourceFlow.value as StubVideoSurfaceSource
+
+        firstOutput.setVideoCodecConfig(VideoCodecConfig(resolution = Size(1280, 720)))
+        firstOutput.startStream()
+        val previousSurface = requireNotNull(videoSource.getOutput())
+
+        secondOutput.setVideoCodecConfig(VideoCodecConfig(resolution = Size(1920, 1080)))
+
+        // The source has moved to a larger surface and nothing has stopped
+        assertEquals(Size(1920, 1080), videoSource.configurationFlow.value?.resolution)
+        val newSurface = requireNotNull(videoSource.getOutput())
+        assertNotSame(previousSurface, newSurface)
+        assertTrue(newSurface.isValid)
+        assertFalse(previousSurface.isValid)
+        assertTrue(videoSource.stateFlow.value.isStreaming)
+        assertTrue(streamerPipeline.videoInput.isStreamingFlow.value)
+        assertTrue(firstOutput.isStreamingFlow.value)
+
+        // Releasing the larger output doesn't resize the source again
+        secondOutput.release()
+        assertSame(newSurface, videoSource.getOutput())
+    }
+
+    @Test
+    fun testFailedResizeKeepsStreaming() = runTest {
+        streamerPipeline = buildStreamerPipeline(
+            context,
+            audioSource = null,
+            StubVideoSurfaceSource.Factory()
+        )
+        val firstOutput = streamerPipeline.createStubVideoConfigurableOutput()
+        val secondOutput = streamerPipeline.createStubVideoConfigurableOutput()
+        val videoSource = streamerPipeline.videoInput.sourceFlow.value as StubVideoSurfaceSource
+        val largeConfig = VideoCodecConfig(resolution = Size(1920, 1080))
+
+        firstOutput.setVideoCodecConfig(VideoCodecConfig(resolution = Size(1280, 720)))
+        firstOutput.startStream()
+        val surface = requireNotNull(videoSource.getOutput())
+
+        videoSource.resizeError = IllegalStateException("Can't resize")
+        try {
+            secondOutput.setVideoCodecConfig(largeConfig)
+            fail("The error of the source should be thrown")
+        } catch (_: IllegalStateException) {
+        }
+        assertSame(surface, videoSource.getOutput())
+        assertTrue(surface.isValid)
+        assertTrue(firstOutput.isStreamingFlow.value)
+
+        // It can be retried
+        secondOutput.setVideoCodecConfig(largeConfig)
+        assertEquals(Size(1920, 1080), videoSource.configurationFlow.value?.resolution)
+    }
+
+    @Test
+    fun testRefuseVideoResizeIfNotSupportedBySource() = runTest {
+        streamerPipeline = buildStreamerPipeline(
+            context,
+            audioSource = null,
+            StubFixedVideoSurfaceSource.Factory()
+        )
+        val firstOutput = streamerPipeline.createStubVideoConfigurableOutput()
+        val secondOutput = streamerPipeline.createStubVideoConfigurableOutput()
+        val videoSource =
+            streamerPipeline.videoInput.sourceFlow.value as StubFixedVideoSurfaceSource
+
+        firstOutput.setVideoCodecConfig(VideoCodecConfig(resolution = Size(1280, 720)))
+        firstOutput.startStream()
+
+        try {
+            secondOutput.setVideoCodecConfig(VideoCodecConfig(resolution = Size(1920, 1080)))
+            fail("The resolution of the source can't change while streaming")
+        } catch (_: IllegalStateException) {
+        }
+        assertEquals(Size(1280, 720), videoSource.configurationFlow.value?.resolution)
+        assertTrue(firstOutput.isStreamingFlow.value)
+
+        // It is possible once stopped
+        firstOutput.stopStream()
+        secondOutput.setVideoCodecConfig(VideoCodecConfig(resolution = Size(1920, 1080)))
+        assertEquals(Size(1920, 1080), videoSource.configurationFlow.value?.resolution)
+    }
+
+    @Test
+    fun testMaxResolutionHint() = runTest {
+        streamerPipeline = buildStreamerPipeline(
+            context,
+            audioSource = null,
+            StubVideoSurfaceSource.Factory()
+        )
+        streamerPipeline.videoInput.setMaxResolutionHint(Size(1920, 1080))
+        val firstOutput = streamerPipeline.createStubVideoConfigurableOutput()
+        val secondOutput = streamerPipeline.createStubVideoConfigurableOutput()
+        val videoSource = streamerPipeline.videoInput.sourceFlow.value as StubVideoSurfaceSource
+
+        firstOutput.setVideoCodecConfig(VideoCodecConfig(resolution = Size(1280, 720)))
+        assertEquals(Size(1920, 1080), videoSource.configurationFlow.value?.resolution)
+        firstOutput.startStream()
+        val surface = videoSource.getOutput()
+
+        // Expected: the source already has the right resolution
+        secondOutput.setVideoCodecConfig(VideoCodecConfig(resolution = Size(1920, 1080)))
+        assertSame(surface, videoSource.getOutput())
+
+        // It is not a limit
+        secondOutput.setVideoCodecConfig(VideoCodecConfig(resolution = Size(3840, 2160)))
+        assertEquals(Size(3840, 2160), videoSource.configurationFlow.value?.resolution)
+        assertTrue(firstOutput.isStreamingFlow.value)
+    }
+
+    @Test
+    fun testVideoResolutionIsNotLoweredWhileStreaming() = runTest {
+        streamerPipeline = buildStreamerPipeline(
+            context,
+            audioSource = null,
+            StubVideoSurfaceSource.Factory()
+        )
+        val firstOutput = streamerPipeline.createStubVideoConfigurableOutput()
+        val secondOutput = streamerPipeline.createStubVideoConfigurableOutput()
+        val videoSource = streamerPipeline.videoInput.sourceFlow.value as StubVideoSurfaceSource
+
+        firstOutput.setVideoCodecConfig(VideoCodecConfig(resolution = Size(1280, 720)))
+        secondOutput.setVideoCodecConfig(VideoCodecConfig(resolution = Size(1920, 1080)))
+        firstOutput.startStream()
+        val surface = videoSource.getOutput()
+
+        // The source stays at 1080p when the idle output needs less
+        secondOutput.setVideoCodecConfig(VideoCodecConfig(resolution = Size(640, 480)))
+        assertSame(surface, videoSource.getOutput())
+        assertEquals(Size(1920, 1080), videoSource.configurationFlow.value?.resolution)
+
+        // So it is already large enough to go back to 1080p
+        secondOutput.setVideoCodecConfig(VideoCodecConfig(resolution = Size(1920, 1080)))
+        assertSame(surface, videoSource.getOutput())
+        assertTrue(firstOutput.isStreamingFlow.value)
+
+        // Once stopped, the source follows the next configuration
+        firstOutput.stopStream()
+        assertEquals(Size(1920, 1080), videoSource.configurationFlow.value?.resolution)
+        secondOutput.setVideoCodecConfig(VideoCodecConfig(resolution = Size(640, 480)))
+        assertEquals(Size(1280, 720), videoSource.configurationFlow.value?.resolution)
+    }
+
+    // Test on source output
+    @Test
+    fun testReplaceSourceOutputWhileStreaming() = runTest {
+        streamerPipeline = buildStreamerPipeline(
+            context,
+            audioSource = null,
+            StubVideoSurfaceSource.Factory()
+        )
+        val output = streamerPipeline.createStubVideoConfigurableOutput()
+        output.setVideoCodecConfig(VideoCodecConfig())
+        val videoSource = streamerPipeline.videoInput.sourceFlow.value as StubVideoSurfaceSource
+
+        streamerPipeline.startStream()
+        val previousSurface = requireNotNull(videoSource.getOutput())
+        videoSource.changeInfoProvider(DefaultSourceInfoProvider(isMirror = true))
+
+        val newSurface = requireNotNull(videoSource.getOutput())
+        assertNotSame(previousSurface, newSurface)
+        assertTrue(newSurface.isValid)
+        assertFalse(previousSurface.isValid)
+        assertTrue(streamerPipeline.videoInput.isStreamingFlow.value)
+    }
+
+    @Test
+    fun testFailedSourceOutputReplacementKeepsThePreviousOutput() = runTest {
+        streamerPipeline = buildStreamerPipeline(
+            context,
+            audioSource = null,
+            StubVideoSurfaceSource.Factory()
+        )
+        val output = streamerPipeline.createStubVideoConfigurableOutput()
+        output.setVideoCodecConfig(VideoCodecConfig())
+        val videoSource = streamerPipeline.videoInput.sourceFlow.value as StubVideoSurfaceSource
+        val previousSurface = requireNotNull(videoSource.getOutput())
+
+        var hasFailed = false
+        try {
+            videoSource.changeInfoProvider(DefaultSourceInfoProvider(isMirror = true)) {
+                throw IllegalStateException("Can't switch")
+            }
+        } catch (_: IllegalStateException) {
+            hasFailed = true
+        }
+
+        assertTrue(hasFailed)
+        assertSame(previousSurface, videoSource.getOutput())
+        assertTrue(previousSurface.isValid)
     }
 
     // Test on start/stop stream
@@ -257,63 +505,71 @@ class StreamerPipelineTest {
 
     // Single output
     @Test
-    fun testStartStreamSingleIsStreamingOutput() = runTest {
-        val output = StubAudioSyncVideoSurfacePipelineOutput(resolution = Size(640, 480))
-
+    fun testStartStreamSingleOutput() = runTest {
         streamerPipeline = buildStreamerPipeline(
             context,
             StubAudioSource.Factory(),
             StubVideoSurfaceSource.Factory()
         )
-        streamerPipeline.addOutput(output)
+        val output = streamerPipeline.createStubOutput()
 
         output.startStream()
-        /**
-         * In case the [output] is not a [ISyncStartStreamPipelineOutputInternal], the
-         * [streamerPipeline] is started asynchronously by a collector on [output.isStreamingFlow].
-         */
-        assertTrue(streamerPipeline.isStreamingFlow.first { it })
+        // The output starts consuming through its connection: the pipeline is started synchronously.
+        assertTrue(streamerPipeline.isStreamingFlow.value)
         assertTrue(output.isStreamingFlow.value)
 
         output.stopStream()
-        assertFalse(streamerPipeline.isStreamingFlow.first { !it })
+        assertFalse(streamerPipeline.isStreamingFlow.value)
         assertFalse(output.isStreamingFlow.value)
     }
 
     @Test
-    fun testStartStreamSingleStartStreamListenerOutput() = runTest {
-        val output = StubAudioSyncVideoSurfacePipelineOutputInternal(resolution = Size(640, 480))
-
+    fun testAudioFramesReachTheOutput() = runTest {
         streamerPipeline = buildStreamerPipeline(
             context,
             StubAudioSource.Factory(),
             StubVideoSurfaceSource.Factory()
         )
-        streamerPipeline.addOutput(output)
+        val output = streamerPipeline.createStubOutput(withVideo = false)
+        val config = AudioCodecConfig().sourceConfig
+        output.setAudioSourceConfig(config)
 
         output.startStream()
-        assertTrue(streamerPipeline.isStreamingFlow.first { it })
-        assertTrue(output.isStreamingFlow.value)
-
+        assertNotNull(output.audioFrameFlow.filterNotNull().first())
         output.stopStream()
-        // Stop stream is asynchronous
-        assertFalse(streamerPipeline.isStreamingFlow.first { !it })
-        assertFalse(output.isStreamingFlow.value)
+    }
+
+    @Test
+    fun testRefuseAudioConfigChangeWhileAnOutputStreams() = runTest {
+        streamerPipeline = buildStreamerPipeline(
+            context,
+            StubAudioSource.Factory(),
+            StubVideoSurfaceSource.Factory()
+        )
+        val streamingOutput = streamerPipeline.createStubOutput(withVideo = false)
+        streamingOutput.setAudioSourceConfig(AudioCodecConfig(sampleRate = 44100).sourceConfig)
+        streamingOutput.startStream()
+        streamingOutput.invalidateAudioSourceConfig() // no constraint anymore, but still streaming
+
+        val other = streamerPipeline.createStubAudioConfigurableOutput()
+        try {
+            other.setAudioCodecConfig(AudioCodecConfig(sampleRate = 48000))
+            fail("StreamerPipeline should not change the audio config while an output streams")
+        } catch (_: Throwable) {
+        }
+        streamingOutput.stopStream()
     }
 
     // Multiple outputs
     @Test
     fun testStartStreamAllOutputs() = runTest {
-        val firstOutput = StubAudioSyncVideoSurfacePipelineOutput(resolution = Size(640, 480))
-        val secondOutput = StubAudioSyncVideoSurfacePipelineOutput(resolution = Size(640, 480))
-
         streamerPipeline = buildStreamerPipeline(
             context,
             StubAudioSource.Factory(),
             StubVideoSurfaceSource.Factory()
         )
-        streamerPipeline.addOutput(firstOutput)
-        streamerPipeline.addOutput(secondOutput)
+        val firstOutput = streamerPipeline.createStubOutput()
+        val secondOutput = streamerPipeline.createStubOutput()
 
         streamerPipeline.startStream()
         assertTrue(streamerPipeline.isStreamingFlow.first { it })
@@ -328,16 +584,13 @@ class StreamerPipelineTest {
 
     @Test
     fun testStartStreamOneOfMultipleOutputs() = runTest {
-        val firstOutput = StubAudioSyncVideoSurfacePipelineOutput(resolution = Size(640, 480))
-        val secondOutput = StubAudioSyncVideoSurfacePipelineOutput(resolution = Size(640, 480))
-
         streamerPipeline = buildStreamerPipeline(
             context,
             StubAudioSource.Factory(),
             StubVideoSurfaceSource.Factory()
         )
-        streamerPipeline.addOutput(firstOutput)
-        streamerPipeline.addOutput(secondOutput)
+        val firstOutput = streamerPipeline.createStubOutput()
+        val secondOutput = streamerPipeline.createStubOutput()
 
         firstOutput.startStream()
 
@@ -354,22 +607,20 @@ class StreamerPipelineTest {
 
     @Test
     fun testStartStreamAllOutputsStopStreamOne() = runTest {
-        val firstOutput = StubAudioSyncVideoSurfacePipelineOutput(resolution = Size(640, 480))
-        val secondOutput = StubAudioSyncVideoSurfacePipelineOutput(resolution = Size(640, 480))
-
         streamerPipeline = buildStreamerPipeline(
             context,
             StubAudioSource.Factory(),
             StubVideoSurfaceSource.Factory()
         )
-        streamerPipeline.addOutput(firstOutput)
-        streamerPipeline.addOutput(secondOutput)
+        val firstOutput = streamerPipeline.createStubOutput()
+        val secondOutput = streamerPipeline.createStubOutput()
 
         streamerPipeline.startStream()
         assertTrue(streamerPipeline.isStreamingFlow.first { it })
         assertTrue(firstOutput.isStreamingFlow.value)
         assertTrue(secondOutput.isStreamingFlow.value)
 
+        // The second output still consumes the inputs
         firstOutput.stopStream()
         assertTrue(streamerPipeline.isStreamingFlow.value)
         assertFalse(firstOutput.isStreamingFlow.value)
@@ -378,16 +629,13 @@ class StreamerPipelineTest {
 
     @Test
     fun testStopAudioAndVideoOnlyOutputs() = runTest {
-        val firstOutput = StubAudioAsyncPipelineOutput()
-        val secondOutput = StubVideoSurfacePipelineOutput(resolution = Size(640, 480))
-
         streamerPipeline = buildStreamerPipeline(
             context,
             StubAudioSource.Factory(),
             StubVideoSurfaceSource.Factory()
         )
-        streamerPipeline.addOutput(firstOutput)
-        streamerPipeline.addOutput(secondOutput)
+        val firstOutput = streamerPipeline.createStubOutput(withVideo = false)
+        val secondOutput = streamerPipeline.createStubOutput(withAudio = false)
 
         streamerPipeline.startStream()
         assertTrue(streamerPipeline.isStreamingFlow.first { it })
@@ -429,6 +677,20 @@ class StreamerPipelineTest {
     }
 
     @Test
+    fun testReleaseWhileStreaming() = runTest {
+        streamerPipeline = buildStreamerPipeline(
+            context,
+            StubAudioSource.Factory(),
+            StubVideoSurfaceSource.Factory()
+        )
+        val output = streamerPipeline.createStubOutput()
+        streamerPipeline.startStream()
+
+        streamerPipeline.release()
+        assertFalse(output.isStreamingFlow.value)
+    }
+
+    @Test
     fun testReleaseShutsDownItsDispatchers() = runTest {
         val dispatcherProvider = ExecutorRecordingDispatcherProvider()
         streamerPipeline = buildStreamerPipeline(
@@ -437,9 +699,7 @@ class StreamerPipelineTest {
             StubVideoSurfaceSource.Factory(),
             dispatcherProvider = dispatcherProvider
         )
-        streamerPipeline.addOutput(
-            StubAudioSyncVideoSurfacePipelineOutputInternal(resolution = Size(640, 480))
-        )
+        streamerPipeline.createStubOutput()
         streamerPipeline.startStream()
         streamerPipeline.stopStream()
         streamerPipeline.release()

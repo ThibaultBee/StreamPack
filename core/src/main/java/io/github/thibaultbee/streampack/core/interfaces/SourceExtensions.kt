@@ -1,0 +1,157 @@
+/*
+ * Copyright (C) 2026 Thibault B.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package io.github.thibaultbee.streampack.core.interfaces
+
+import android.Manifest
+import android.view.Surface
+import android.view.SurfaceHolder
+import android.view.SurfaceView
+import android.view.TextureView
+import androidx.annotation.RequiresPermission
+import io.github.thibaultbee.streampack.core.elements.sources.AudioVideoSources
+import io.github.thibaultbee.streampack.core.elements.sources.IAudioVideoSource
+import io.github.thibaultbee.streampack.core.elements.sources.video.IPreviewableSource
+
+/**
+ * Sets both the audio and the video sources from a single [IAudioVideoSource.Factory].
+ *
+ * ```
+ * streamer.setAudioVideoSource(AudioVideoSources.screen(mediaProjection))
+ * ```
+ *
+ * It isn't atomic. The video source is set first, then the audio source, on independent inputs: if
+ * setting the audio source fails (for example, without the audio permission), the video source is
+ * already the new one while the audio source is still the previous one. The exception is thrown;
+ * set the audio source again to finish the switch, or set the previous video source back.
+ *
+ * @param audioVideoSourceFactory the factory that provides the linked audio and video sources, for
+ * example from [AudioVideoSources]
+ */
+suspend fun <T> T.setAudioVideoSource(audioVideoSourceFactory: IAudioVideoSource.Factory)
+        where T : IWithAudioSource, T : IWithVideoSource {
+    setVideoSource(audioVideoSourceFactory.videoSourceFactory)
+    setAudioSource(audioVideoSourceFactory.audioSourceFactory)
+}
+
+/**
+ * Whether the video source has a preview.
+ */
+val IWithVideoSource.isPreviewable: Boolean
+    get() = videoInput.sourceFlow.value is IPreviewableSource
+
+/**
+ * Sets the preview surface.
+ *
+ * @param surface The [Surface] used for the source preview
+ * @throws [IllegalStateException] if the video source is not previewable
+ */
+suspend fun IWithVideoSource.setPreview(surface: Surface) {
+    (this as? IStreamer)?.awaitInitialized()
+    (videoInput.sourceFlow.value as? IPreviewableSource)?.setPreview(surface)
+        ?: throw IllegalStateException("Video source is not previewable")
+}
+
+/**
+ * Sets a preview surface.
+ *
+ * @param surfaceView The [SurfaceView] used for the source preview
+ * @throws [IllegalStateException] if the video source is not previewable
+ */
+suspend fun IWithVideoSource.setPreview(surfaceView: SurfaceView) =
+    setPreview(surfaceView.holder.surface)
+
+/**
+ * Sets a preview surface holder.
+ *
+ * @param surfaceHolder The [SurfaceHolder] used the source preview
+ * @throws [IllegalStateException] if the video source is not previewable
+ */
+suspend fun IWithVideoSource.setPreview(surfaceHolder: SurfaceHolder) =
+    setPreview(surfaceHolder.surface)
+
+/**
+ * Sets a preview surface.
+ *
+ * @param textureView The [TextureView] used for the source preview
+ * @throws [IllegalStateException] if the video source is not previewable
+ */
+suspend fun IWithVideoSource.setPreview(textureView: TextureView) =
+    setPreview(Surface(textureView.surfaceTexture))
+
+/**
+ * Starts video preview.
+ *
+ * @throws [IllegalStateException] if the video source is not previewable
+ */
+suspend fun IWithVideoSource.startPreview() {
+    (this as? IStreamer)?.awaitInitialized()
+    (videoInput.sourceFlow.value as? IPreviewableSource)?.startPreview()
+        ?: throw IllegalStateException("Video source is not previewable")
+}
+
+/**
+ * Sets preview surface and start video preview.
+ *
+ * @param surface The [Surface] used for the source preview
+ * @throws [IllegalStateException] if the video source is not previewable
+ * @see [IWithVideoSource.stopPreview]
+ */
+suspend fun IWithVideoSource.startPreview(surface: Surface) {
+    (this as? IStreamer)?.awaitInitialized()
+    (videoInput.sourceFlow.value as? IPreviewableSource)?.startPreview(surface)
+        ?: throw IllegalStateException("Video source is not previewable")
+}
+
+/**
+ * Sets preview surface and start video preview.
+ *
+ * @param surfaceView The [SurfaceView] used for the source preview
+ * @throws [IllegalStateException] if the video source is not previewable
+ * @see [IWithVideoSource.stopPreview]
+ */
+@RequiresPermission(Manifest.permission.CAMERA)
+suspend fun IWithVideoSource.startPreview(surfaceView: SurfaceView) =
+    startPreview(surfaceView.holder.surface)
+
+/**
+ * Sets preview surface and start video preview.
+ *
+ * @param surfaceHolder The [SurfaceHolder] used for camera preview
+ * @throws [IllegalStateException] if the video source is not previewable
+ * @see [IWithVideoSource.stopPreview]
+ */
+@RequiresPermission(Manifest.permission.CAMERA)
+suspend fun IWithVideoSource.startPreview(surfaceHolder: SurfaceHolder) =
+    startPreview(surfaceHolder.surface)
+
+/**
+ * Sets preview surface and start video preview.
+ *
+ * @param textureView The [TextureView] used for camera preview
+ * @throws [IllegalStateException] if the video source is not previewable
+ * @see [IWithVideoSource.stopPreview]
+ */
+@RequiresPermission(Manifest.permission.CAMERA)
+suspend fun IWithVideoSource.startPreview(textureView: TextureView) =
+    startPreview(Surface(textureView.surfaceTexture))
+
+/**
+ * Stops video preview.
+ */
+suspend fun IWithVideoSource.stopPreview() {
+    (this as? IStreamer)?.awaitInitialized()
+    (videoInput.sourceFlow.value as? IPreviewableSource)?.stopPreview()
+}

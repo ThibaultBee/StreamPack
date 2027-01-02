@@ -16,7 +16,7 @@
 package io.github.thibaultbee.streampack.core.elements.sources
 
 import android.media.MediaRecorder
-import io.github.thibaultbee.streampack.core.elements.sources.audio.audiorecord.MicrophoneSource
+import io.github.thibaultbee.streampack.core.elements.sources.microphone.MicrophoneSource
 import io.github.thibaultbee.streampack.core.elements.utils.StubLogger
 import io.github.thibaultbee.streampack.core.logger.Logger
 import kotlinx.coroutines.test.runTest

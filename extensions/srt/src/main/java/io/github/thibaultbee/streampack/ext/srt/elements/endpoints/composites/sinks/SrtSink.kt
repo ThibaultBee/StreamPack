@@ -37,7 +37,7 @@ import io.github.thibaultbee.streampack.ext.srt.elements.endpoints.SrtEndpointMe
 import io.github.thibaultbee.streampack.ext.srt.elements.endpoints.SrtRawMetrics
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.StateFlow
 
 @OptIn(InternalStreamPackApi::class)
 class SrtSink(private val coroutineDispatcher: CoroutineDispatcher) : AbstractSink(),
@@ -58,8 +58,8 @@ class SrtSink(private val coroutineDispatcher: CoroutineDispatcher) : AbstractSi
     override val metrics: SrtEndpointMetrics
         get() = SrtEndpointMetrics(srtRawMetrics)
 
-    private val _isOpenFlow = MutableStateFlow(false)
-    override val isOpenFlow = _isOpenFlow.asStateFlow()
+    override val isOpenFlow: StateFlow<Boolean>
+        field = MutableStateFlow(false)
 
     override fun configure(config: SinkConfiguration) {
         bitrate = config.streamConfigs.sumOf { it.startBitrate.toLong() }
@@ -88,11 +88,11 @@ class SrtSink(private val coroutineDispatcher: CoroutineDispatcher) : AbstractSi
             isOnError = false
             it.socketContext.invokeOnCompletion { t ->
                 completionException = t
-                _isOpenFlow.tryEmit(false)
+                isOpenFlow.tryEmit(false)
             }
             it.connect(mediaDescriptor.srtUrl)
         }
-        _isOpenFlow.emit(true)
+        isOpenFlow.emit(true)
     }
 
     private fun buildMsgCtrl(packet: Packet): MsgCtrl {

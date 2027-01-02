@@ -22,8 +22,6 @@ import android.graphics.SurfaceTexture
 import android.util.Size
 import android.view.Surface
 import androidx.annotation.IntRange
-import androidx.concurrent.futures.CallbackToFutureAdapter
-import com.google.common.util.concurrent.ListenableFuture
 import io.github.thibaultbee.streampack.core.elements.interfaces.ISnapshotable
 import io.github.thibaultbee.streampack.core.elements.processing.video.outputs.ISurfaceOutput
 import io.github.thibaultbee.streampack.core.elements.processing.video.outputs.SurfaceOutput
@@ -40,59 +38,135 @@ import io.github.thibaultbee.streampack.core.pipelines.DispatcherProvider.Compan
 import io.github.thibaultbee.streampack.core.pipelines.IVideoDispatcherProvider
 import io.github.thibaultbee.streampack.core.pipelines.utils.HandlerThreadExecutor
 import io.github.thibaultbee.streampack.core.utils.InternalStreamPackApi
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.android.asCoroutineDispatcher
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicBoolean
-import kotlin.coroutines.resume
-import kotlin.coroutines.suspendCoroutine
 
+/**
+ * Default [ISurfaceProcessorInternal] implementation.
+ *
+ * Every state (renderer, inputs, outputs, pending snapshots) is only accessed from the GL thread.
+ * Public functions switch to the GL thread with [withContext] and return once the operation has
+ * been applied.
+ */
 @OptIn(InternalStreamPackApi::class)
 private class DefaultSurfaceProcessor(
     private val dynamicRangeProfile: DynamicRangeProfile,
     private val glThread: HandlerThreadExecutor,
 ) : ISurfaceProcessorInternal, SurfaceTexture.OnFrameAvailableListener, ISnapshotable {
+    @Volatile
     override var isMuted: Boolean = false
 
     private val renderer = OpenGlRenderer()
 
     private val glHandler = glThread.handler
+    private val glDispatcher = glHandler.asCoroutineDispatcher()
 
+    /**
+     * Scope for work owned by the processor on the GL thread. Cancelled when the GL thread quits.
+     *
+     * [SupervisorJob]: a failing child (e.g. [rendererInit]) must not cancel the scope.
+     */
+    private val glScope = CoroutineScope(SupervisorJob() + glDispatcher)
+
+    /**
+     * Set by the first [release] call. New work is refused from then on, except
+     * [removeInputSurface], which is needed to quit the GL thread (see [isTerminated]).
+     */
     private val isReleaseRequested = AtomicBoolean(false)
-    private var isReleased = false
+
+    /**
+     * Set when the GL thread has been quit. No block can be dispatched to the GL thread after that.
+     */
+    private val isTerminated = AtomicBoolean(false)
 
     private val textureMatrix = FloatArray(16)
     private val surfaceOutputMatrix = FloatArray(16)
 
     private val surfaceOutputs: MutableList<ISurfaceOutput> = mutableListOf()
     private val surfaceInputs: MutableList<SurfaceInput> = mutableListOf()
-    private val surfaceInputsToTimeConverterMap: MutableMap<SurfaceTexture, VideoTimebaseConverter> =
-        hashMapOf()
 
     private val pendingSnapshots = mutableListOf<PendingSnapshot>()
 
-    init {
+    /**
+     * Renderer initialization, started on the GL thread at construction so the caller is not
+     * blocked.
+     *
+     * Every suspend function awaits it: an initialization failure is rethrown to the caller.
+     * The GL thread executes blocks in order, so it has always completed before any later block
+     * (including [onFrameAvailable]) runs on the GL thread.
+     */
+    private val rendererInit: Deferred<Unit> = glScope.async {
         Logger.d(TAG, "Setting dynamic range profile to $dynamicRangeProfile")
-
-        val future = submitSafely {
-            renderer.init(dynamicRangeProfile)
-        }
         try {
-            future.get()
-        } catch (e: Exception) {
-            release()
-            Logger.e(TAG, "Error while initializing renderer", e)
-            throw e
+            renderer.init(dynamicRangeProfile)
+        } catch (t: Throwable) {
+            Logger.e(TAG, "Error while initializing renderer", t)
+            throw t
         }
     }
 
-    override fun createInputSurface(surfaceSize: Size, timebase: Timebase): Surface {
+    /**
+     * Whether the renderer has been successfully initialized.
+     * A failed [Deferred] is reported as cancelled.
+     */
+    private val isRendererInitialized: Boolean
+        get() = rendererInit.isCompleted && !rendererInit.isCancelled
+
+    /**
+     * Runs [block] on the GL thread and returns its result.
+     *
+     * Throws if the processor is released or if the renderer failed to initialize.
+     */
+    private suspend fun <T> runOnGl(block: () -> T): T {
         if (isReleaseRequested.get()) {
             throw IllegalStateException("SurfaceProcessor is released")
         }
-
-        val future = submitSafely {
+        // Rethrows the renderer initialization error, if any.
+        rendererInit.await()
+        return withContext(glDispatcher) {
+            // Release may have been requested while this block was waiting for the GL thread.
             if (isReleaseRequested.get()) {
                 throw IllegalStateException("SurfaceProcessor is released")
             }
+            block()
+        }
+    }
 
+    /**
+     * Same as [runOnGl] but only logs a warning if the processor is released.
+     *
+     * Used for cleanup operations that are harmless to skip.
+     */
+    private suspend fun runOnGlIfNotReleased(block: () -> Unit) {
+        if (isReleaseRequested.get()) {
+            Logger.w(TAG, "SurfaceProcessor is released")
+            return
+        }
+        withContext(glDispatcher) {
+            // Release may have been requested while this block was waiting for the GL thread.
+            if (isReleaseRequested.get()) {
+                Logger.w(TAG, "SurfaceProcessor is released")
+                return@withContext
+            }
+            block()
+        }
+    }
+
+    override suspend fun createInputSurface(
+        inputInfo: SurfaceInputInfo,
+        timebase: Timebase
+    ): Surface {
+        return runOnGl {
+            val surfaceSize = inputInfo.surfaceSize
             val surfaceTexture = SurfaceTexture(renderer.textureName)
             surfaceTexture.setDefaultBufferSize(surfaceSize.width, surfaceSize.height)
             surfaceTexture.setOnFrameAvailableListener(this, glHandler)
@@ -100,24 +174,31 @@ private class DefaultSurfaceProcessor(
                 renderer.setInputFormat(GLUtils.InputFormat.YUV)
             }
 
-            surfaceInputsToTimeConverterMap[surfaceTexture] = VideoTimebaseConverter(
-                timebase,
-                TimeUtils.systemTimeProvider
+            val surfaceInput = SurfaceInput(
+                Surface(surfaceTexture),
+                surfaceTexture,
+                inputInfo,
+                VideoTimebaseConverter(timebase, TimeUtils.systemTimeProvider)
             )
-            SurfaceInput(Surface(surfaceTexture), surfaceTexture)
+            surfaceInputs.add(surfaceInput)
+            surfaceInput.surface
         }
-
-        val surfaceInput = future.get()
-        surfaceInputs.add(surfaceInput)
-        return surfaceInput.surface
     }
 
-    override fun removeInputSurface(surface: Surface) {
-        if (isReleaseRequested.get()) {
+    override suspend fun removeInputSurface(surface: Surface) {
+        /**
+         * Input surfaces can still be removed after [release] has been requested: the GL thread is
+         * only quit once all input surfaces are removed.
+         */
+        if (isTerminated.get()) {
             Logger.w(TAG, "SurfaceProcessor is released")
             return
         }
-        executeSafely {
+        withContext(glDispatcher) {
+            if (isTerminated.get()) {
+                Logger.w(TAG, "SurfaceProcessor is released")
+                return@withContext
+            }
             val surfaceInput = surfaceInputs.find { it.surface == surface }
             if (surfaceInput != null) {
                 val surfaceTexture = surfaceInput.surfaceTexture
@@ -125,7 +206,6 @@ private class DefaultSurfaceProcessor(
                 surfaceTexture.release()
                 surface.release()
 
-                surfaceInputsToTimeConverterMap.remove(surfaceTexture)
                 surfaceInputs.remove(surfaceInput)
 
                 checkReadyToRelease()
@@ -135,30 +215,20 @@ private class DefaultSurfaceProcessor(
         }
     }
 
-    override fun setTimebase(surface: Surface, timebase: Timebase) {
-        executeSafely {
+    override suspend fun setTimebase(surface: Surface, timebase: Timebase) {
+        runOnGlIfNotReleased {
             val surfaceInput = surfaceInputs.find { it.surface == surface }
             if (surfaceInput != null) {
-                surfaceInputsToTimeConverterMap[surfaceInput.surfaceTexture] =
-                    VideoTimebaseConverter(
-                        timebase,
-                        TimeUtils.systemTimeProvider
-                    )
+                surfaceInput.timeConverter =
+                    VideoTimebaseConverter(timebase, TimeUtils.systemTimeProvider)
             } else {
                 Logger.w(TAG, "Surface not found")
             }
         }
     }
 
-    override fun addOutputSurface(surfaceOutput: ISurfaceOutput) {
-        if (isReleaseRequested.get()) {
-            throw IllegalStateException("SurfaceProcessor is released")
-        }
-
-        executeSafely {
-            if (isReleaseRequested.get()) {
-                throw IllegalStateException("SurfaceProcessor is released")
-            }
+    override suspend fun addOutputSurface(surfaceOutput: ISurfaceOutput) {
+        runOnGl {
             if (!surfaceOutputs.map { it.targetSurface }.contains(surfaceOutput.targetSurface)) {
                 renderer.registerOutputSurface(surfaceOutput.targetSurface)
                 surfaceOutputs.add(surfaceOutput)
@@ -177,32 +247,14 @@ private class DefaultSurfaceProcessor(
         }
     }
 
-    override fun removeOutputSurface(surfaceOutput: ISurfaceOutput) {
-        if (isReleaseRequested.get()) {
-            Logger.w(TAG, "SurfaceProcessor is released")
-            return
-        }
-
-        executeSafely {
-            if (isReleaseRequested.get()) {
-                Logger.w(TAG, "SurfaceProcessor is released")
-                return@executeSafely
-            }
+    override suspend fun removeOutputSurface(surfaceOutput: ISurfaceOutput) {
+        runOnGlIfNotReleased {
             removeOutputSurfaceInternal(surfaceOutput)
         }
     }
 
-    override fun removeOutputSurface(surface: Surface) {
-        if (isReleaseRequested.get()) {
-            Logger.w(TAG, "SurfaceProcessor is released")
-            return
-        }
-
-        executeSafely {
-            if (isReleaseRequested.get()) {
-                Logger.w(TAG, "SurfaceProcessor is released")
-                return@executeSafely
-            }
+    override suspend fun removeOutputSurface(surface: Surface) {
+        runOnGlIfNotReleased {
             val surfaceOutput =
                 surfaceOutputs.firstOrNull { it.targetSurface == surface }
             if (surfaceOutput != null) {
@@ -220,40 +272,68 @@ private class DefaultSurfaceProcessor(
         surfaceOutputs.clear()
     }
 
-    override fun removeAllOutputSurfaces() {
-        if (isReleaseRequested.get()) {
-            Logger.w(TAG, "SurfaceProcessor is released")
-            return
-        }
-
-        executeSafely {
-            if (isReleaseRequested.get()) {
-                Logger.w(TAG, "SurfaceProcessor is released")
-                return@executeSafely
+    override suspend fun setOutputSurfaceEnabled(surface: Surface, isEnabled: Boolean) {
+        runOnGlIfNotReleased {
+            val surfaceOutput = surfaceOutputs.filterIsInstance<SurfaceOutput>()
+                .firstOrNull { it.targetSurface == surface }
+            if (surfaceOutput != null) {
+                surfaceOutput.isEnabled = isEnabled
+            } else {
+                Logger.w(TAG, "Surface not found")
             }
+        }
+    }
+
+    override suspend fun removeAllOutputSurfaces() {
+        runOnGlIfNotReleased {
             removeAllOutputSurfacesInternal()
         }
     }
 
-    override fun release() {
+    /**
+     * Releases the processor.
+     *
+     * Frames stop being rendered once this returns. The GL thread itself is quit once every input
+     * surface has been removed with [removeInputSurface].
+     */
+    override suspend fun release() {
         if (isReleaseRequested.getAndSet(true)) {
             return
         }
-        executeSafely(block = {
-            if (!isReleased) {
-                isReleased = true
+        if (isTerminated.get()) {
+            return
+        }
+        try {
+            // Release must complete even if the caller is cancelled.
+            withContext(NonCancellable + glDispatcher) {
+                if (isTerminated.get()) {
+                    return@withContext
+                }
+                failAllPendingSnapshots(IllegalStateException("SurfaceProcessor is released"))
 
                 checkReadyToRelease()
             }
-        })
+        } catch (_: CancellationException) {
+            /**
+             * A concurrent [removeInputSurface] removed the last input surface and quit the GL
+             * thread before this block was dispatched: everything has already been released.
+             */
+            Logger.d(TAG, "SurfaceProcessor GL thread already quit")
+        }
     }
 
+    // Executed on GL thread
     private fun checkReadyToRelease() {
-        if (isReleased && surfaceInputs.isEmpty()) {
+        if (isReleaseRequested.get() && surfaceInputs.isEmpty() && !isTerminated.get()) {
             // Once release is called, we can stop sending frame to output surfaces.
             removeAllOutputSurfacesInternal()
+            failAllPendingSnapshots(IllegalStateException("SurfaceProcessor is released"))
 
-            renderer.release()
+            if (isRendererInitialized) {
+                renderer.release()
+            }
+            isTerminated.set(true)
+            glScope.cancel()
             glThread.quit()
         }
     }
@@ -266,57 +346,46 @@ private class DefaultSurfaceProcessor(
      * @param rotationDegrees The rotation to apply to the snapshot, in degrees. 0 means no rotation.
      * @return The snapshot as a [Bitmap].
      */
-    override suspend fun takeSnapshot(rotationDegrees: Int): Bitmap {
-        return suspendCoroutine { continuation ->
-            val listener = snapshot(rotationDegrees)
-            try {
-                val bitmap = listener.get()
-                continuation.resume(bitmap)
-            } catch (e: Exception) {
-                continuation.resumeWith(Result.failure(e))
-            }
-        }
-    }
-
-    private fun snapshot(
+    override suspend fun takeSnapshot(
         @IntRange(from = 0, to = 359) rotationDegrees: Int
-    ): ListenableFuture<Bitmap> {
-        if (isReleaseRequested.get()) {
-            throw IllegalStateException("SurfaceProcessor is released")
-        }
+    ): Bitmap {
         if (isMuted) {
             throw IllegalStateException("Snapshot is not available when video is muted")
         }
-        return CallbackToFutureAdapter.getFuture { completer ->
-            executeSafely {
-                pendingSnapshots.add(PendingSnapshot(rotationDegrees, completer))
-            }
+        val deferred = CompletableDeferred<Bitmap>()
+        runOnGl {
+            pendingSnapshots.add(PendingSnapshot(rotationDegrees, deferred))
         }
+        // Completed on the next frame, or failed on release.
+        return deferred.await()
     }
 
     // Executed on GL thread
     override fun onFrameAvailable(surfaceTexture: SurfaceTexture) {
-        if (isReleaseRequested.get()) {
+        if (isReleaseRequested.get() || !isRendererInitialized) {
             return
         }
-        val timeConverter = surfaceInputsToTimeConverterMap[surfaceTexture] ?: return
+        // The input, and so the source, that produced this frame
+        val surfaceInput =
+            surfaceInputs.firstOrNull { it.surfaceTexture === surfaceTexture } ?: return
 
         surfaceTexture.updateTexImage()
         surfaceTexture.getTransformMatrix(textureMatrix)
+        val timestampNs = surfaceInput.timeConverter.convertToUptimeNs(surfaceTexture.timestamp)
 
-        surfaceOutputs.filterIsInstance<SurfaceOutput>().forEach {
+        // Called for each frame: avoid allocations
+        for (surfaceOutput in surfaceOutputs) {
+            if ((surfaceOutput !is SurfaceOutput) || !surfaceOutput.isEnabled) {
+                continue
+            }
             try {
-                it.updateTransformMatrix(surfaceOutputMatrix, textureMatrix)
-                if (it.isStreaming()) {
-                    renderer.render(
-                        timeConverter.convertToUptimeNs(
-                            surfaceTexture.timestamp
-                        ),
-                        surfaceOutputMatrix,
-                        it.targetSurface,
-                        isMuted
-                    )
-                }
+                surfaceOutput.updateTransformMatrix(surfaceOutputMatrix, textureMatrix, surfaceInput.inputInfo)
+                renderer.render(
+                    timestampNs,
+                    surfaceOutputMatrix,
+                    surfaceOutput.targetSurface,
+                    isMuted
+                )
             } catch (t: Throwable) {
                 Logger.e(TAG, "Error while rendering frame", t)
             }
@@ -330,6 +399,13 @@ private class DefaultSurfaceProcessor(
                         ?: throw IllegalStateException(
                             "No output surface available for snapshot"
                         )
+
+                // The snapshot has the size of this output: it needs its transform too
+                bitmapSurface.updateTransformMatrix(
+                    surfaceOutputMatrix,
+                    textureMatrix,
+                    surfaceInput.inputInfo
+                )
 
                 // Execute all pending snapshots.
                 takeSnapshot(bitmapSurface.targetResolution, surfaceOutputMatrix.clone())
@@ -354,17 +430,17 @@ private class DefaultSurfaceProcessor(
 
         // Write to Bitmap, once for each snapshot request.
         try {
-            for (pendingSnapshot in pendingSnapshots) {
+            for ((rotationDegrees, deferred) in pendingSnapshots) {
                 try {
                     // Take a snapshot of the current frame.
                     val bitmap =
-                        getBitmap(snapshotSize, snapshotTransform, pendingSnapshot.rotationDegrees)
+                        getBitmap(snapshotSize, snapshotTransform, rotationDegrees)
 
                     // Complete the snapshot request.
-                    pendingSnapshot.completer.set(bitmap)
+                    deferred.complete(bitmap)
                 } catch (t: Throwable) {
                     // Propagate error back to the app if failed to take snapshot.
-                    pendingSnapshot.completer.setException(t)
+                    deferred.completeExceptionally(t)
                 }
             }
         } finally {
@@ -372,10 +448,12 @@ private class DefaultSurfaceProcessor(
         }
     }
 
+    // Executed on GL thread
     private fun failAllPendingSnapshots(throwable: Throwable) {
-        for (pendingSnapshot in pendingSnapshots) {
-            pendingSnapshot.completer.setException(throwable)
+        for ((_, deferred) in pendingSnapshots) {
+            deferred.completeExceptionally(throwable)
         }
+        pendingSnapshots.clear()
     }
 
     private fun getBitmap(
@@ -398,50 +476,25 @@ private class DefaultSurfaceProcessor(
         return renderer.snapshot(rotatedSize, snapshotTransform)
     }
 
-    private fun executeSafely(
-        block: () -> Unit,
-    ) {
-        executeSafely(block, {}, {})
-    }
-
-    private fun <T> executeSafely(
-        block: () -> T, onSuccess: ((T) -> Unit), onError: ((Throwable) -> Unit)
-    ) {
-        try {
-            glHandler.post {
-                if (isReleased) {
-                    Logger.w(TAG, "SurfaceProcessor is released, block will not be executed")
-                    onError(IllegalStateException("SurfaceProcessor is released"))
-                } else {
-                    try {
-                        onSuccess(block())
-                    } catch (t: Throwable) {
-                        onError(t)
-                    }
-                }
-            }
-        } catch (t: Throwable) {
-            Logger.e(TAG, "Error while executing block", t)
-            onError(t)
-        }
-    }
-
-    private fun <T : Any> submitSafely(block: () -> T): ListenableFuture<T> {
-        return CallbackToFutureAdapter.getFuture {
-            executeSafely(block, { result -> it.set(result) }, { t -> it.setException(t) })
-        }
-    }
-
     companion object {
         private const val TAG = "SurfaceProcessor"
     }
 
-    private data class SurfaceInput(val surface: Surface, val surfaceTexture: SurfaceTexture)
+    /**
+     * @param inputInfo the info of the source that draws into [surface]
+     * @param timeConverter converts the timestamps of the source. Only accessed from the GL thread.
+     */
+    private class SurfaceInput(
+        val surface: Surface,
+        val surfaceTexture: SurfaceTexture,
+        val inputInfo: SurfaceInputInfo,
+        var timeConverter: VideoTimebaseConverter
+    )
 
     private data class PendingSnapshot(
         @IntRange(from = 0, to = 359)
         val rotationDegrees: Int,
-        val completer: CallbackToFutureAdapter.Completer<Bitmap>
+        val deferred: CompletableDeferred<Bitmap>
     )
 }
 

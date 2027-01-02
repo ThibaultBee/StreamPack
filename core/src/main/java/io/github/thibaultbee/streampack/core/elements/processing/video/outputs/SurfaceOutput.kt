@@ -18,69 +18,69 @@ package io.github.thibaultbee.streampack.core.elements.processing.video.outputs
 import android.opengl.Matrix
 import android.util.Size
 import android.view.Surface
-import androidx.annotation.IntRange
-import io.github.thibaultbee.streampack.core.elements.processing.video.source.ISourceInfoProvider
+import io.github.thibaultbee.streampack.core.elements.processing.video.SurfaceInputInfo
 import io.github.thibaultbee.streampack.core.elements.processing.video.utils.TransformUtils
 import io.github.thibaultbee.streampack.core.elements.processing.video.utils.extensions.preRotate
 import io.github.thibaultbee.streampack.core.elements.processing.video.utils.extensions.preVerticalFlip
 import io.github.thibaultbee.streampack.core.elements.processing.video.utils.extensions.toRectF
+import io.github.thibaultbee.streampack.core.elements.sources.video.ISourceOrientation
 import io.github.thibaultbee.streampack.core.elements.utils.RotationValue
 import io.github.thibaultbee.streampack.core.elements.utils.extensions.rotate
-import io.github.thibaultbee.streampack.core.logger.Logger
 import io.github.thibaultbee.streampack.core.pipelines.outputs.SurfaceDescriptor
 
 fun SurfaceOutput(
     descriptor: SurfaceDescriptor,
-    isStreaming: () -> Boolean,
-    sourceResolution: Size,
-    needMirroring: Boolean,
-    sourceInfoProvider: ISourceInfoProvider
+    isEnabled: Boolean,
+    needMirroring: Boolean
 ) =
     SurfaceOutput(
         descriptor.surface,
         descriptor.resolution,
         descriptor.targetRotation,
-        isStreaming,
-        sourceResolution,
-        needMirroring,
-        sourceInfoProvider
+        isEnabled,
+        needMirroring
     )
 
 class SurfaceOutput(
     override val targetSurface: Surface,
     override val targetResolution: Size,
     @RotationValue val targetRotation: Int,
-    val isStreaming: () -> Boolean,
-    sourceResolution: Size,
-    val needMirroring: Boolean,
-    sourceInfoProvider: ISourceInfoProvider
+    /**
+     * Whether frames are drawn into [targetSurface].
+     *
+     * Once the output has been added to a surface processor, it must only be changed by the
+     * processor, on its rendering thread.
+     */
+    var isEnabled: Boolean,
+    val needMirroring: Boolean
 ) :
     ISurfaceOutput {
     override val type = ISurfaceOutput.OutputType.INTERNAL
 
-    @IntRange(from = 0, to = 359)
-    val rotationDegrees = sourceInfoProvider.getRelativeRotationDegrees(
-        targetRotation,
-        needMirroring
-    )
-
-    @IntRange(from = 0, to = 359)
-    val sourceRotationDegrees = sourceInfoProvider.rotationDegrees
-
-    private val sourceResolutionRectF = sourceResolution.toRectF()
-
     private val additionalTransform = FloatArray(16)
     private val invertedTextureTransform = FloatArray(16)
 
-    init {
-        calculateAdditionalTransform(
-            additionalTransform,
-            invertedTextureTransform,
-            sourceInfoProvider
-        )
-    }
+    /**
+     * The input info [additionalTransform] has been calculated for. Only accessed from the
+     * processor thread.
+     */
+    private var transformInputInfo: SurfaceInputInfo? = null
 
-    override fun updateTransformMatrix(output: FloatArray, input: FloatArray) {
+    override fun updateTransformMatrix(
+        output: FloatArray,
+        input: FloatArray,
+        inputInfo: SurfaceInputInfo
+    ) {
+        if (transformInputInfo !== inputInfo) {
+            // Stays null if the calculation fails: the next frame retries
+            transformInputInfo = null
+            calculateAdditionalTransform(
+                additionalTransform,
+                invertedTextureTransform,
+                inputInfo
+            )
+            transformInputInfo = inputInfo
+        }
         Matrix.multiplyMM(
             output, 0, input, 0, additionalTransform, 0
         )
@@ -109,8 +109,15 @@ class SurfaceOutput(
     private fun calculateAdditionalTransform(
         additionalTransform: FloatArray,
         invertedTransform: FloatArray,
-        sourceInfoProvider: ISourceInfoProvider
+        inputInfo: SurfaceInputInfo
     ) {
+        val sourceOrientation = inputInfo.orientation
+        val sourceResolutionRectF = inputInfo.surfaceSize.toRectF()
+        val rotationDegrees = sourceOrientation.getRelativeRotationDegrees(
+            targetRotation,
+            needMirroring
+        )
+
         Matrix.setIdentityM(additionalTransform, 0)
 
         // Step 1, calculate the overall transformation(A * B) with the following steps:
@@ -141,7 +148,7 @@ class SurfaceOutput(
             sourceResolutionRectF,
             rotatedTargetResolutionRectF,
             rotationDegrees,
-            sourceInfoProvider.isMirror
+            sourceOrientation.isMirror
         )
         val rotatedCroppedRect = TransformUtils.calculateViewfinder(
             rotatedTargetResolutionRectF,
@@ -160,7 +167,7 @@ class SurfaceOutput(
         Matrix.scaleM(additionalTransform, 0, scaleX, scaleY, 1f)
 
         // Step 2: calculate the inverted texture transform: A^-1
-        calculateInvertedTextureTransform(invertedTransform, sourceInfoProvider)
+        calculateInvertedTextureTransform(invertedTransform, sourceOrientation)
 
         // Step 3: calculate the additional transform: B = A^-1 * A * B
         Matrix.multiplyMM(
@@ -178,7 +185,7 @@ class SurfaceOutput(
      */
     private fun calculateInvertedTextureTransform(
         invertedTextureTransform: FloatArray,
-        sourceInfoProvider: ISourceInfoProvider
+        sourceOrientation: ISourceOrientation
     ) {
         Matrix.setIdentityM(invertedTextureTransform, 0)
 
@@ -189,13 +196,13 @@ class SurfaceOutput(
         // Applies the camera sensor orientation if the input surface contains camera transform.
         // Rotation
         invertedTextureTransform.preRotate(
-            sourceRotationDegrees.toFloat(),
+            sourceOrientation.rotationDegrees.toFloat(),
             0.5f,
             0.5f
         )
 
         // Mirroring
-        if (sourceInfoProvider.isMirror) {
+        if (sourceOrientation.isMirror) {
             Matrix.translateM(invertedTextureTransform, 0, 1f, 0f, 0f)
             Matrix.scaleM(invertedTextureTransform, 0, -1f, 1f, 1f)
         }

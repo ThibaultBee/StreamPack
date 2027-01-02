@@ -166,7 +166,7 @@ data class DispatcherProvider(
             "${THREAD_NAME_ENCODER_PREFIX}callback-"
         internal const val THREAD_NAME_CAMERA = "camera"
         internal const val THREAD_NAME_GL = "gl"
-        internal const val THREAD_NAME_VIRTUAL_DISPLAY = "virtual-display"
+        internal const val THREAD_NAME_MEDIA_PROJECTION = "media-projection"
         internal const val THREAD_NAME_AUDIO_PREPROCESSING = "preprocessing"
     }
 }

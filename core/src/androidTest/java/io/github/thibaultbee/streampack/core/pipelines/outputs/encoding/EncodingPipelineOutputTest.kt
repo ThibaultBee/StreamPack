@@ -28,26 +28,22 @@ import io.github.thibaultbee.streampack.core.elements.endpoints.DummyEndpointDum
 import io.github.thibaultbee.streampack.core.elements.endpoints.DummyEndpointFactory
 import io.github.thibaultbee.streampack.core.elements.endpoints.IEndpoint
 import io.github.thibaultbee.streampack.core.elements.endpoints.IEndpointInternal
-import io.github.thibaultbee.streampack.core.elements.sources.audio.AudioSourceConfig
-import io.github.thibaultbee.streampack.core.elements.sources.video.VideoSourceConfig
 import io.github.thibaultbee.streampack.core.elements.utils.extensions.displayRotation
+import io.github.thibaultbee.streampack.core.elements.utils.extensions.sourceConfig
 import io.github.thibaultbee.streampack.core.pipelines.DispatcherProvider
 import io.github.thibaultbee.streampack.core.pipelines.DispatcherProvider.Companion.THREAD_NAME_ENCODER_OUTPUT_PREFIX
 import io.github.thibaultbee.streampack.core.pipelines.IDispatcherProvider
-import io.github.thibaultbee.streampack.core.pipelines.outputs.IConfigurableAudioPipelineOutputInternal
-import io.github.thibaultbee.streampack.core.pipelines.outputs.IConfigurableVideoPipelineOutputInternal
-import io.github.thibaultbee.streampack.core.pipelines.outputs.IPipelineEventOutputInternal
+import io.github.thibaultbee.streampack.core.pipelines.outputs.FakePipelineConnection
 import io.github.thibaultbee.streampack.core.pipelines.outputs.isStreaming
 import io.github.thibaultbee.streampack.core.pipelines.outputs.releaseBlocking
 import io.github.thibaultbee.streampack.core.utils.ExecutorRecordingDispatcherProvider
 import io.github.thibaultbee.streampack.core.utils.FakeRawFrame
 import io.github.thibaultbee.streampack.core.utils.InternalStreamPackApi
+import io.github.thibaultbee.streampack.core.utils.waitUntil
 import junit.framework.TestCase.assertTrue
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.filterNotNull
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
@@ -61,8 +57,6 @@ import org.junit.Assert.fail
 import org.junit.Test
 import java.nio.ByteBuffer
 import java.util.concurrent.TimeUnit
-import kotlin.coroutines.resume
-import kotlin.coroutines.suspendCoroutine
 import kotlin.random.Random
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -70,6 +64,7 @@ import kotlin.time.Duration.Companion.milliseconds
 class EncodingPipelineOutputTest {
     private val context: Context = InstrumentationRegistry.getInstrumentation().context
     private lateinit var output: EncodingPipelineOutput
+    private lateinit var connection: FakePipelineConnection
 
     private val descriptor by lazy { UriMediaDescriptor("file://test.mp4") }
 
@@ -90,10 +85,10 @@ class EncodingPipelineOutputTest {
         withVideo: Boolean = true,
         dispatcherProvider: IDispatcherProvider = DispatcherProvider()
     ): EncodingPipelineOutput {
+        connection = FakePipelineConnection(withAudio, withVideo)
         return EncodingPipelineOutput(
             context = context,
-            withAudio = withAudio,
-            withVideo = withVideo,
+            connection = connection,
             endpointFactory = endpointFactory,
             defaultRotation = context.displayRotation,
             dispatcherProvider = dispatcherProvider
@@ -112,37 +107,23 @@ class EncodingPipelineOutputTest {
     @Test
     fun testSetAudioCodecConfig() = runTest {
         output = createOutput(endpointFactory = DummyEndpointFactory())
-        assertNull(output.audioSourceConfigFlow.value)
+        assertNull(output.audioCodecConfigFlow.value)
 
-        val sourceConfig = suspendCoroutine { continuation ->
-            val listener = object : IConfigurableAudioPipelineOutputInternal.Listener {
-                override suspend fun onSetAudioSourceConfig(newAudioSourceConfig: AudioSourceConfig) {
-                    continuation.resume(newAudioSourceConfig)
-                }
-            }
-            output.audioConfigEventListener = listener
-
-            runBlocking {
-                output.setAudioCodecConfig(AudioCodecConfig())
-            }
-        }
-        assertNotNull(output.audioSourceConfigFlow.first { it == sourceConfig })
+        output.setAudioCodecConfig(AudioCodecConfig())
+        val sourceConfig = requireNotNull(connection.audio).sourceConfig
+        assertNotNull(sourceConfig)
+        assertEquals(AudioCodecConfig().sourceConfig, sourceConfig)
     }
 
     @Test
     fun testSetAudioCodecConfigAndReject() = runTest {
         output = createOutput(endpointFactory = DummyEndpointFactory())
-        output.audioConfigEventListener =
-            object : IConfigurableAudioPipelineOutputInternal.Listener {
-                override suspend fun onSetAudioSourceConfig(newAudioSourceConfig: AudioSourceConfig) {
-                    throw Exception()
-                }
-            }
+        requireNotNull(connection.audio).onSetSourceConfig = { throw Exception() }
         try {
             output.setAudioCodecConfig(AudioCodecConfig())
             fail("Should throw an exception")
         } catch (_: Throwable) {
-            assertNull(output.audioSourceConfigFlow.value)
+            assertNull(output.audioCodecConfigFlow.value)
         }
     }
 
@@ -151,36 +132,60 @@ class EncodingPipelineOutputTest {
         output = createOutput(endpointFactory = DummyEndpointFactory())
         assertNull(output.videoCodecConfigFlow.value)
 
-        val sourceConfig = suspendCoroutine { continuation ->
-            val listener = object : IConfigurableVideoPipelineOutputInternal.Listener {
-                override suspend fun onSetVideoSourceConfig(newVideoSourceConfig: VideoSourceConfig) {
-                    continuation.resume(newVideoSourceConfig)
-                }
-            }
-            output.videoConfigEventListener = listener
+        output.setVideoCodecConfig(VideoCodecConfig())
+        val sourceConfig = requireNotNull(connection.video).sourceConfig
+        assertNotNull(sourceConfig)
+        assertEquals(VideoCodecConfig().sourceConfig, sourceConfig)
+    }
 
-            runBlocking {
-                output.setVideoCodecConfig(VideoCodecConfig())
-            }
-        }
-        assertNotNull(output.videoSourceConfigFlow.first { it == sourceConfig })
+    @Test
+    fun testSetSameVideoCodecConfigReachesThePipeline() = runTest {
+        output = createOutput(endpointFactory = DummyEndpointFactory())
+        var numOfSourceConfigs = 0
+        requireNotNull(connection.video).onSetSourceConfig = { numOfSourceConfigs++ }
+
+        // The video source may have to go back to the resolution of this output
+        output.setVideoCodecConfig(VideoCodecConfig())
+        val surface = requireNotNull(connection.video).surface
+        output.setVideoCodecConfig(VideoCodecConfig())
+        assertEquals(2, numOfSourceConfigs)
+
+        // The encoder is not configured again
+        assertEquals(surface, requireNotNull(connection.video).surface)
     }
 
     @Test
     fun testSetVideoCodecConfigAndReject() = runTest {
         output = createOutput(endpointFactory = DummyEndpointFactory())
-        output.videoConfigEventListener =
-            object : IConfigurableVideoPipelineOutputInternal.Listener {
-                override suspend fun onSetVideoSourceConfig(newVideoSourceConfig: VideoSourceConfig) {
-                    throw Exception()
-                }
-            }
+        requireNotNull(connection.video).onSetSourceConfig = { throw Exception() }
         try {
             output.setVideoCodecConfig(VideoCodecConfig())
             fail("Should throw an exception")
         } catch (_: Throwable) {
-            assertNull(output.audioSourceConfigFlow.value)
+            assertNull(output.videoCodecConfigFlow.value)
+            assertNull(requireNotNull(connection.video).surface)
         }
+    }
+
+    @Test
+    fun testInvalidateAudioCodecConfig() = runTest {
+        output = createOutput(endpointFactory = DummyEndpointFactory())
+        output.setAudioCodecConfig(AudioCodecConfig())
+
+        output.invalidateAudioCodecConfig()
+        assertNull(output.audioCodecConfigFlow.value)
+        assertNull(requireNotNull(connection.audio).sourceConfig)
+    }
+
+    @Test
+    fun testInvalidateVideoCodecConfig() = runTest {
+        output = createOutput(endpointFactory = DummyEndpointFactory())
+        output.setVideoCodecConfig(VideoCodecConfig())
+
+        output.invalidateVideoCodecConfig()
+        assertNull(output.videoCodecConfigFlow.value)
+        assertNull(requireNotNull(connection.video).sourceConfig)
+        assertNull(requireNotNull(connection.video).surface)
     }
 
     @Test
@@ -218,17 +223,8 @@ class EncodingPipelineOutputTest {
 
         assertFalse(output.isStreaming)
 
-        suspendCoroutine { continuation ->
-            val listener = object : IPipelineEventOutputInternal.Listener {
-                override suspend fun onStartStream() {
-                    continuation.resume(Unit)
-                }
-            }
-            output.streamEventListener = listener
-            runBlocking {
-                output.startStream(descriptor)
-            }
-        }
+        output.startStream(descriptor)
+        assertTrue(requireNotNull(connection.video).isStarted)
         assertTrue(output.isOpenFlow.value)
         assertTrue(output.isStreaming)
         output.stopStream()
@@ -240,15 +236,13 @@ class EncodingPipelineOutputTest {
 
     @Test
     fun testStartStreamAndReject() = runTest {
-        output = createOutput(endpointFactory = DummyEndpointFactory())
+        output = createOutput(endpointFactory = DummyEndpointFactory(), withAudio = false)
 
         output.setVideoCodecConfig(VideoCodecConfig()) // at least one config is needed
 
         assertFalse(output.isStreaming)
-        output.streamEventListener = object : IPipelineEventOutputInternal.Listener {
-            override suspend fun onStartStream() {
-                throw Exception()
-            }
+        requireNotNull(connection.video).onStart = {
+            throw Exception()
         }
         try {
             output.startStream(descriptor)
@@ -256,28 +250,88 @@ class EncodingPipelineOutputTest {
         } catch (_: Throwable) {
             assertFalse(output.isOpenFlow.value)
             assertFalse(output.isStreaming)
+            assertFalse(requireNotNull(connection.video).isSurfaceEnabled)
         }
     }
 
     @Test
     fun testStartStreamVideoCodecSurface() = runTest {
         output = createOutput(endpointFactory = DummyEndpointFactory(), withAudio = false)
-        assertNull(output.surfaceFlow.value)
+        val video = requireNotNull(connection.video)
+        assertNull(video.surface)
 
         output.setVideoCodecConfig(VideoCodecConfig())
-        val firstSurface = output.surfaceFlow.value
+        waitUntil { video.surface != null }
+        val firstSurface = video.surface
         assertNotNull(firstSurface)
+        assertFalse(video.isSurfaceEnabled)
 
         output.startStream(descriptor)
+        assertTrue(video.isSurfaceEnabled)
         output.stopStream()
 
-        /**
-         * A surface is emitted each time after [EncodingPipelineOutput.stopStream] on a different
-         * thread.
-         */
-        val secondSurface = output.surfaceFlow.filterNotNull().first()
+        // The encoder is reset after a stop: a new surface is registered, disabled.
+        waitUntil { (video.surface != null) && (video.surface != firstSurface) }
+        val secondSurface = video.surface
         assertNotNull(secondSurface)
         assertNotEquals(firstSurface, secondSurface)
+        assertFalse(video.isSurfaceEnabled)
+    }
+
+    @Test
+    fun testStopStreamStopsDrawingBeforeTheEncoderIsReset() = runTest {
+        output = createOutput(endpointFactory = DummyEndpointFactory(), withAudio = false)
+        output.setVideoCodecConfig(VideoCodecConfig())
+        output.startStream(descriptor)
+        output.stopStream()
+        waitUntil { connection.events.count { it == "video.addSurface" } == 2 }
+
+        assertEquals(
+            listOf(
+                "video.setSourceConfig",
+                "video.addSurface",
+                "video.start",
+                "video.setSurfaceEnabled(true)",
+                "video.setSurfaceEnabled(false)",
+                "video.stop",
+                "video.removeSurface",
+                "video.addSurface"
+            ),
+            connection.events
+        )
+    }
+
+    @Test
+    fun testIsStreamingOnlyOnceStarted() = runTest {
+        output = createOutput(endpointFactory = DummyEndpointFactory(), withAudio = false)
+        output.setVideoCodecConfig(VideoCodecConfig())
+
+        val isStreamingWhenEnabled = mutableListOf<Boolean>()
+        requireNotNull(connection.video).onSetSurfaceEnabled = {
+            isStreamingWhenEnabled += output.isStreaming
+        }
+        output.startStream(descriptor)
+        assertTrue(output.isStreaming)
+        output.stopStream()
+        assertFalse(output.isStreaming)
+
+        // Not streaming yet when the surface is enabled, not streaming anymore when it is disabled
+        assertEquals(listOf(false, false), isStreamingWhenEnabled)
+    }
+
+    @Test
+    fun testReleaseClosesTheConnection() = runTest {
+        output = createOutput(endpointFactory = DummyEndpointFactory())
+        output.setAudioCodecConfig(AudioCodecConfig())
+        output.setVideoCodecConfig(VideoCodecConfig())
+        output.startStream(descriptor)
+
+        output.release()
+
+        assertTrue(connection.isClosed)
+        assertNull(requireNotNull(connection.video).surface)
+        assertFalse(requireNotNull(connection.audio).isStarted)
+        assertFalse(requireNotNull(connection.video).isStarted)
     }
 
     @Test
@@ -365,19 +419,22 @@ class EncodingPipelineOutputTest {
     @Test
     fun testSetVideoCodecSurface() = runTest {
         output = createOutput(endpointFactory = DummyEndpointFactory())
-        assertNull(output.surfaceFlow.value)
+        val video = requireNotNull(connection.video)
+        assertNull(video.surface)
 
         output.setVideoCodecConfig(VideoCodecConfig())
-        val firstSurface = output.surfaceFlow.value
+        waitUntil { video.surface != null }
+        val firstSurface = video.surface
         assertNotNull(firstSurface)
 
         output.setVideoCodecConfig(VideoCodecConfig()) // Same config the surface should be the same
-        val secondSurface = output.surfaceFlow.value
+        val secondSurface = video.surface
         assertNotNull(secondSurface)
-        assertEquals(firstSurface, output.surfaceFlow.value)
+        assertEquals(firstSurface, secondSurface)
 
         output.setVideoCodecConfig(VideoCodecConfig(fps = 24))
-        val thirdSurface = output.surfaceFlow.value
+        waitUntil { (video.surface != null) && (video.surface != firstSurface) }
+        val thirdSurface = video.surface
         assertNotNull(thirdSurface)
         assertNotEquals(firstSurface, thirdSurface)
     }

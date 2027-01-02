@@ -38,7 +38,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.launchIn
@@ -79,11 +78,11 @@ open class DynamicEndpoint(
      * is reported. [open] and [close] also set it directly so that it is up to date as soon as
      * they return.
      */
-    private val _isOpenFlow = MutableStateFlow(false)
-    override val isOpenFlow: StateFlow<Boolean> = _isOpenFlow.asStateFlow()
+    final override val isOpenFlow: StateFlow<Boolean>
+        field = MutableStateFlow(false)
 
-    private val _throwableFlow = MutableStateFlow<Throwable?>(null)
-    override val throwableFlow: StateFlow<Throwable?> = _throwableFlow.asStateFlow()
+    final override val throwableFlow: StateFlow<Throwable?>
+        field = MutableStateFlow<Throwable?>(null)
 
     /**
      * Only available when the endpoint is opened.
@@ -105,7 +104,7 @@ open class DynamicEndpoint(
             .launchIn(coroutineScope)
         endpointFlow
             .flatMapLatest { endpoint -> endpoint?.throwableFlow ?: emptyFlow() }
-            .onEach { throwable -> _throwableFlow.value = throwable }
+            .onEach { throwable -> throwableFlow.value = throwable }
             .launchIn(coroutineScope)
     }
 
@@ -114,7 +113,7 @@ open class DynamicEndpoint(
      * with [open] and [close], which set it directly.
      */
     private suspend fun syncIsOpen() = mutex.withLock {
-        _isOpenFlow.value = endpoint?.isOpenFlow?.value ?: false
+        isOpenFlow.value = endpoint?.isOpenFlow?.value ?: false
     }
 
     private suspend fun safeEndpoint(block: suspend (IEndpointInternal) -> Unit) {
@@ -129,11 +128,11 @@ open class DynamicEndpoint(
                 return
             }
             // Don't keep the error of a previous endpoint or connection
-            _throwableFlow.value = null
+            throwableFlow.value = null
 
             val endpoint = prepareEndpoint(descriptor)
             endpoint.open(descriptor)
-            _isOpenFlow.emit(true)
+            isOpenFlow.emit(true)
             endpointFlow.emit(endpoint)
         }
     }
@@ -167,7 +166,7 @@ open class DynamicEndpoint(
             try {
                 endpoint?.close()
             } finally {
-                _isOpenFlow.emit(false)
+                isOpenFlow.emit(false)
                 endpointFlow.emit(null)
             }
         }

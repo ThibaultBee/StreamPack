@@ -77,3 +77,24 @@ streamer.first.startStream("rtmp://serverip:1935/s/streamKey")
 // To start the recording on the second output
 streamer.second.startStream("file:///path.to.file.mp4")
 ```
+
+### Record at a higher resolution than the live
+
+The recording can be larger than the live. If you only configure it once the live is running, the
+camera has to restart its capture session at the larger resolution, and the video of the live
+freezes shortly. To avoid it, tell the video input the largest resolution you will need, before you
+start the live (the audio configuration is not shown here):
+
+```kotlin
+// The camera runs at 1080p from the start
+streamer.videoInput.setMaxResolutionHint(Size(1920, 1080))
+
+streamer.first.setVideoCodecConfig(VideoCodecConfig(resolution = Size(1280, 720)))
+streamer.first.startStream("rtmp://serverip:1935/s/streamKey")
+
+// Later, during the live: the camera doesn't restart
+streamer.second.setVideoCodecConfig(VideoCodecConfig(resolution = Size(1920, 1080)))
+streamer.second.startStream("file:///path.to.file.mp4")
+```
+
+See [Video source resolution](../configuration/SourceConfiguration.md#video-source-resolution).

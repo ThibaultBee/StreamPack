@@ -65,8 +65,8 @@ class MediaMuxerEndpoint(
 
     override fun getInfo(type: MediaDescriptor.Type) = Companion.getInfo(type)
 
-    private val _isOpenFlow = MutableStateFlow(false)
-    override val isOpenFlow = _isOpenFlow.asStateFlow()
+    override val isOpenFlow: StateFlow<Boolean>
+        field = MutableStateFlow(false)
 
     override val throwableFlow: StateFlow<Throwable?> = MutableStateFlow(null).asStateFlow()
 
@@ -134,7 +134,7 @@ class MediaMuxerEndpoint(
             throw t
         }
 
-        _isOpenFlow.emit(true)
+        isOpenFlow.emit(true)
     }
 
     override suspend fun write(
@@ -285,7 +285,7 @@ class MediaMuxerEndpoint(
             numOfStreams = 0
             streamIdToTrackId.clear()
             mediaMuxer = null
-            _isOpenFlow.emit(false)
+            isOpenFlow.emit(false)
         }
     }
 

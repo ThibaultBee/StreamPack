@@ -1,10 +1,12 @@
 # ✨ Effects & Processing
 
-StreamPack provides a powerful processing pipeline that allows you to apply audio and video effects to your stream.
+StreamPack provides a powerful processing pipeline that allows you to apply audio and video effects
+to your stream.
 
 ## Audio Effects
 
-You can apply custom audio effects to your stream by implementing either `IConsumerAudioEffect` (for read-only effects like VU meters) or `IProcessorAudioEffect` (to modify the audio buffer). 
+You can apply custom audio effects to your stream by implementing either `IConsumerAudioEffect` (for
+read-only effects like VU meters) or `IProcessorAudioEffect` (to modify the audio buffer).
 
 Add your effect to the `AudioInput`'s processor:
 
@@ -29,9 +31,11 @@ streamer.audioInput.processor.add(MyVuMeterEffect())
 
 ## Video Effects (Surface Processor)
 
-Video processing is handled by the `ISurfaceProcessorInternal`. By default, StreamPack uses the `DefaultSurfaceProcessorFactory`. 
+Video processing is handled by the `ISurfaceProcessorInternal`. By default, StreamPack uses the
+`DefaultSurfaceProcessorFactory`.
 
-To apply custom video effects (like OpenGL shaders, overlays, or filters), you can create your own `ISurfaceProcessorInternal` factory and pass it directly to the streamer constructor:
+To apply custom video effects (like OpenGL shaders, overlays, or filters), you can create your own
+`ISurfaceProcessorInternal` factory and pass it directly to the streamer constructor:
 
 ```kotlin
 class MyCustomSurfaceProcessorFactory : ISurfaceProcessorInternal.Factory {
@@ -52,3 +56,8 @@ val streamer = cameraSingleStreamer(
     surfaceProcessorFactory = MyCustomSurfaceProcessorFactory()
 )
 ```
+
+Each input surface has a `SurfaceInputInfo`: the size, the orientation and the mirroring of the
+source that draws into it. When the source is replaced, frames of the previous source can still be
+queued: draw each frame with the info of the input surface it comes from, by passing it to
+`ISurfaceOutput.updateTransformMatrix`.

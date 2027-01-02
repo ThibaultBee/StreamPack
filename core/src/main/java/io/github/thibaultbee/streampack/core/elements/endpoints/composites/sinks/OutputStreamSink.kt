@@ -20,7 +20,7 @@ import io.github.thibaultbee.streampack.core.elements.endpoints.composites.data.
 import io.github.thibaultbee.streampack.core.elements.utils.extensions.toByteArray
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -36,8 +36,8 @@ abstract class OutputStreamSink(protected val coroutineDispatcher: CoroutineDisp
         private set
     private val mutex = Mutex()
 
-    private val _isOpenFlow = MutableStateFlow(false)
-    override val isOpenFlow = _isOpenFlow.asStateFlow()
+    final override val isOpenFlow: StateFlow<Boolean>
+        field = MutableStateFlow(false)
 
     /**
      * Open an [OutputStream] to write data
@@ -51,7 +51,7 @@ abstract class OutputStreamSink(protected val coroutineDispatcher: CoroutineDisp
                     throw IllegalStateException("Sink is already opened")
                 }
                 outputStream = openOutputStream(mediaDescriptor)
-                _isOpenFlow.emit(true)
+                isOpenFlow.emit(true)
             }
         }
     }
@@ -105,7 +105,7 @@ abstract class OutputStreamSink(protected val coroutineDispatcher: CoroutineDisp
                     // Ignore
                 } finally {
                     outputStream = null
-                    _isOpenFlow.emit(false)
+                    isOpenFlow.emit(false)
                 }
             }
         }

@@ -25,15 +25,15 @@ import androidx.datastore.preferences.preferencesDataStore
 import io.github.thibaultbee.streampack.app.ApplicationConstants.userPrefName
 import io.github.thibaultbee.streampack.core.configuration.mediadescriptor.UriMediaDescriptor
 import io.github.thibaultbee.streampack.core.configuration.mediadescriptor.mediaStoreMediaDescriptor
-import io.github.thibaultbee.streampack.core.elements.sources.video.camera.ICameraSource
-import io.github.thibaultbee.streampack.core.elements.sources.video.camera.extensions.backCameras
-import io.github.thibaultbee.streampack.core.elements.sources.video.camera.extensions.cameraManager
-import io.github.thibaultbee.streampack.core.elements.sources.video.camera.extensions.cameras
-import io.github.thibaultbee.streampack.core.elements.sources.video.camera.extensions.defaultCameraId
-import io.github.thibaultbee.streampack.core.elements.sources.video.camera.extensions.frontCameras
-import io.github.thibaultbee.streampack.core.elements.sources.video.camera.extensions.isBackCamera
+import io.github.thibaultbee.streampack.core.elements.sources.VideoSources
+import io.github.thibaultbee.streampack.core.elements.sources.camera.ICameraSource
+import io.github.thibaultbee.streampack.core.elements.sources.camera.extensions.backCameras
+import io.github.thibaultbee.streampack.core.elements.sources.camera.extensions.cameraManager
+import io.github.thibaultbee.streampack.core.elements.sources.camera.extensions.cameras
+import io.github.thibaultbee.streampack.core.elements.sources.camera.extensions.defaultCameraId
+import io.github.thibaultbee.streampack.core.elements.sources.camera.extensions.frontCameras
+import io.github.thibaultbee.streampack.core.elements.sources.camera.extensions.isBackCamera
 import io.github.thibaultbee.streampack.core.interfaces.IWithVideoSource
-import io.github.thibaultbee.streampack.core.interfaces.setCameraId
 
 @RequiresPermission(Manifest.permission.CAMERA)
 suspend fun IWithVideoSource.setNextCameraId(context: Context) {
@@ -51,7 +51,7 @@ suspend fun IWithVideoSource.setNextCameraId(context: Context) {
         context.defaultCameraId
     }
 
-    setCameraId(newCameraId)
+    setVideoSource(VideoSources.camera(newCameraId))
 }
 
 @RequiresPermission(Manifest.permission.CAMERA)
@@ -69,7 +69,7 @@ suspend fun IWithVideoSource.switchBackToFront(context: Context) {
     }
 
     if (cameras.isNotEmpty()) {
-        setCameraId(cameras[0])
+        setVideoSource(VideoSources.camera(cameras[0]))
     } else {
         throw Exception("No camera available")
     }

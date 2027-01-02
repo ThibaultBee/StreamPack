@@ -16,9 +16,8 @@
 package io.github.thibaultbee.streampack.core.elements.processing.video
 
 import android.content.Context
-import android.util.Size
 import android.view.Surface
-import io.github.thibaultbee.streampack.core.elements.interfaces.Releasable
+import io.github.thibaultbee.streampack.core.elements.interfaces.SuspendReleasable
 import io.github.thibaultbee.streampack.core.elements.processing.video.outputs.ISurfaceOutput
 import io.github.thibaultbee.streampack.core.elements.utils.av.video.DynamicRangeProfile
 import io.github.thibaultbee.streampack.core.elements.utils.time.Timebase
@@ -37,6 +36,13 @@ interface ISurfaceProcessor {
      */
     @SubclassOptInRequired(InternalStreamPackApi::class)
     interface Factory {
+        /**
+         * Creates a [ISurfaceProcessorInternal].
+         *
+         * Implementations must not block the calling thread (e.g. waiting for a GL context to be
+         * ready). Defer such work to the processor thread: errors can be reported by the next
+         * suspend call.
+         */
         fun create(
             context: Context,
             dynamicRangeProfile: DynamicRangeProfile,
@@ -51,22 +57,47 @@ interface ISurfaceProcessor {
  * This interface allows for the creation, removal, and management of input and output surfaces
  * used in video processing.
  *
+ * All functions suspend until the operation has been applied on the processor thread, and
+ * rethrow any error that happened there.
+ *
  * You can create your own implementation of this interface to handle custom effects or processing.
  */
 @SubclassOptInRequired(InternalStreamPackApi::class)
-interface ISurfaceProcessorInternal : ISurfaceProcessor, Releasable {
-    fun createInputSurface(surfaceSize: Size, timebase: Timebase): Surface
+interface ISurfaceProcessorInternal : ISurfaceProcessor, SuspendReleasable {
+    /**
+     * Creates a surface for a source to draw into.
+     *
+     * @param inputInfo describes the frames of the source. Every frame received on the returned
+     * surface must be drawn with it.
+     * @param timebase the timebase of the frame timestamps
+     */
+    suspend fun createInputSurface(inputInfo: SurfaceInputInfo, timebase: Timebase): Surface
 
-    fun removeInputSurface(surface: Surface)
+    /**
+     * Removes an input surface.
+     *
+     * The frames already queued in [surface] must be processed before it is removed.
+     */
+    suspend fun removeInputSurface(surface: Surface)
 
-    fun setTimebase(surface: Surface, timebase: Timebase)
+    suspend fun setTimebase(surface: Surface, timebase: Timebase)
 
-    fun addOutputSurface(surfaceOutput: ISurfaceOutput)
+    suspend fun addOutputSurface(surfaceOutput: ISurfaceOutput)
 
-    fun removeOutputSurface(surfaceOutput: ISurfaceOutput)
+    suspend fun removeOutputSurface(surfaceOutput: ISurfaceOutput)
 
-    fun removeOutputSurface(surface: Surface)
+    suspend fun removeOutputSurface(surface: Surface)
 
-    fun removeAllOutputSurfaces()
+    suspend fun removeAllOutputSurfaces()
 
+    /**
+     * Enables or disables drawing into an output surface.
+     *
+     * A disabled output surface stays registered (for example, it is still used to size a
+     * snapshot) but no frame is drawn into it.
+     *
+     * Returns once the change has been applied on the processor thread: when [isEnabled] is
+     * `false`, no draw into [surface] is in progress and none will start.
+     */
+    suspend fun setOutputSurfaceEnabled(surface: Surface, isEnabled: Boolean)
 }

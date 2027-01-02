@@ -84,4 +84,16 @@ class SourceConfigUtilsTest {
             assertEquals("All video source configs must have the same fps but [30, 25]", e.message)
         }
     }
+
+    @Test
+    fun applyMaxResolutionHint() {
+        val config = VideoSourceConfig(resolution = Size(1280, 720), fps = 25)
+
+        assertEquals(config, SourceConfigUtils.applyMaxResolutionHint(config, null))
+        assertEquals(config, SourceConfigUtils.applyMaxResolutionHint(config, Size(640, 480)))
+        assertEquals(
+            config.copy(resolution = Size(1920, 1080)),
+            SourceConfigUtils.applyMaxResolutionHint(config, Size(1920, 1080))
+        )
+    }
 }

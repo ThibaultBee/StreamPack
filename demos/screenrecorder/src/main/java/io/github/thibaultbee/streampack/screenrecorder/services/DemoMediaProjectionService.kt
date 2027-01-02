@@ -15,18 +15,22 @@
  */
 package io.github.thibaultbee.streampack.screenrecorder.services
 
+import android.Manifest
 import android.app.Notification
 import android.app.PendingIntent
 import android.content.Intent
 import android.media.projection.MediaProjection
 import android.os.Build
 import android.os.Bundle
+import android.util.Log
+import androidx.annotation.RequiresPermission
 import androidx.core.app.NotificationCompat
 import androidx.lifecycle.lifecycleScope
-import io.github.thibaultbee.streampack.core.elements.sources.audio.IAudioSource
-import io.github.thibaultbee.streampack.core.elements.sources.audio.audiorecord.MediaProjectionAudioSourceFactory
-import io.github.thibaultbee.streampack.core.elements.sources.audio.audiorecord.MicrophoneSourceFactory
+import io.github.thibaultbee.streampack.core.elements.sources.AudioSources
+import io.github.thibaultbee.streampack.core.elements.sources.SourceState
 import io.github.thibaultbee.streampack.core.interfaces.ICloseableStreamer
+import io.github.thibaultbee.streampack.core.interfaces.IWithAudioSource
+import io.github.thibaultbee.streampack.core.interfaces.IWithVideoSource
 import io.github.thibaultbee.streampack.core.streamers.dual.IVideoDualStreamer
 import io.github.thibaultbee.streampack.core.streamers.orientation.IRotationProvider
 import io.github.thibaultbee.streampack.core.streamers.single.ISingleStreamer
@@ -36,6 +40,8 @@ import io.github.thibaultbee.streampack.screenrecorder.R
 import io.github.thibaultbee.streampack.screenrecorder.models.Actions
 import io.github.thibaultbee.streampack.services.MediaProjectionService
 import io.github.thibaultbee.streampack.services.utils.SingleStreamerFactory
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
 
 /**
@@ -59,21 +65,53 @@ class DemoMediaProjectionService : MediaProjectionService<ISingleStreamer>(
      */
     //override val rotationProvider: IRotationProvider? = null
 
+    override fun onCreate() {
+        super.onCreate()
+
+        /**
+         * Stop the live when the user or the system stops the screen capture. Otherwise, the live
+         * goes on with the microphone only.
+         */
+        (streamer as? IWithVideoSource)?.let { streamer ->
+            lifecycleScope.launch {
+                streamer.videoInput.sourceStateFlow
+                    .filter { it == SourceState.Interrupted(SourceState.Reason.REVOKED) }
+                    .collect {
+                        Log.i(TAG, "Screen capture has been revoked: stopping the live")
+                        stopLive()
+                    }
+            }
+        }
+    }
+
+    private suspend fun stopLive() {
+        try {
+            streamer.stopStream()
+            (streamer as? ICloseableStreamer)?.close()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            Log.e(TAG, "Error while stopping the live", t)
+        }
+    }
+
     /**
      * Override to use another audio source.
      */
-    override fun createDefaultAudioSource(
+    @RequiresPermission(Manifest.permission.RECORD_AUDIO)
+    override suspend fun setDefaultAudioSource(
+        streamer: IWithAudioSource,
         mediaProjection: MediaProjection,
         extras: Bundle
-    ): IAudioSource.Factory {
+    ) {
         val audioSource = extras.getString(AUDIO_SOURCE_KEY)
-        return if (audioSource == AUDIO_SOURCE_MEDIA_PROJECTION_KEY) {
+        if (audioSource == AUDIO_SOURCE_MEDIA_PROJECTION_KEY) {
             /**
              * For audio playback as audio source.
              */
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                MediaProjectionAudioSourceFactory(mediaProjection)
+                streamer.setAudioSource(AudioSources.playback(mediaProjection))
             } else {
                 throw UnsupportedOperationException(
                     "Media projection audio source is not supported on this version of Android"
@@ -83,7 +121,7 @@ class DemoMediaProjectionService : MediaProjectionService<ISingleStreamer>(
             /**
              * For microphone as audio source.
              */
-            MicrophoneSourceFactory()
+            streamer.setAudioSource(AudioSources.microphone())
         } else {
             throw IllegalArgumentException(
                 "Audio source $audioSource is not supported. Use $AUDIO_SOURCE_MEDIA_PROJECTION_KEY or $AUDIO_SOURCE_MICROPHONE_KEY"
@@ -99,8 +137,7 @@ class DemoMediaProjectionService : MediaProjectionService<ISingleStreamer>(
             streamer.let {
                 if (intent.action == Actions.STOP.value) {
                     lifecycleScope.launch {
-                        streamer.stopStream()
-                        (streamer as? ICloseableStreamer)?.close()
+                        stopLive()
                     }
                 }
             }
@@ -129,6 +166,8 @@ class DemoMediaProjectionService : MediaProjectionService<ISingleStreamer>(
     }
 
     companion object {
+        private const val TAG = "DemoMediaProjection"
+
         internal const val AUDIO_SOURCE_KEY = "audioSource"
         internal const val AUDIO_SOURCE_MICROPHONE_KEY = "microphone"
         internal const val AUDIO_SOURCE_MEDIA_PROJECTION_KEY = "mediaProjection"
